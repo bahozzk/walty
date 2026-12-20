@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { notFound } from "next/navigation";
 import { QRCodeSVG } from "qrcode.react";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -7,9 +8,21 @@ interface LoyaltyCardPageProps {
   params: Promise<{ token: string }>;
 }
 
-export const dynamic = "force-dynamic";
+export default function LoyaltyCardPage({ params }: LoyaltyCardPageProps) {
+  return (
+    <Suspense
+      fallback={
+        <main className="mx-auto flex min-h-screen w-full max-w-lg flex-col justify-center px-5 py-8">
+          <section className="card-surface h-[32rem] animate-pulse" aria-hidden="true" />
+        </main>
+      }
+    >
+      <LoyaltyCardContent params={params} />
+    </Suspense>
+  );
+}
 
-export default async function LoyaltyCardPage({ params }: LoyaltyCardPageProps) {
+async function LoyaltyCardContent({ params }: LoyaltyCardPageProps) {
   const { token } = await params;
   const admin = createAdminClient();
   const { data: card, error } = await admin

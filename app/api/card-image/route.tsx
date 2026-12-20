@@ -1,8 +1,6 @@
 import { ImageResponse } from "next/og";
 import { fr } from "@/lib/i18n";
 
-export const runtime = "edge";
-
 function getColor(value: string | null): string {
   return value && /^#[\da-f]{6}$/i.test(value) ? value : "#2855d9";
 }
