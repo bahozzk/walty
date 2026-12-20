@@ -1,0 +1,19 @@
+{
+  "id": "/pro",
+  "name": "Walty MerciPass",
+  "short_name": "Walty Pro",
+  "description": "Espace de gestion des cartes de fidélité Walty.",
+  "start_url": "/pro",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#2855d9",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
