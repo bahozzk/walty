@@ -2,6 +2,10 @@ import { BriefcaseBusiness } from "lucide-react";
 import { CashierDashboard } from "@/components/CashierDashboard";
 import { fr } from "@/lib/i18n";
 
+const hasSupabaseConfiguration = Boolean(
+  process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+);
+
 export default function ProPage() {
   return (
     <main className="mx-auto min-h-screen w-full max-w-5xl px-5 py-8 sm:px-8">
@@ -14,7 +18,13 @@ export default function ProPage() {
           <p className="text-sm text-slate-500">{fr.brand.legalName}</p>
         </div>
       </header>
-      <CashierDashboard />
+      {hasSupabaseConfiguration ? (
+        <CashierDashboard />
+      ) : (
+        <p className="card-surface text-sm leading-6 text-slate-600" role="status">
+          {fr.cashier.supabaseNotConfigured}
+        </p>
+      )}
     </main>
   );
 }

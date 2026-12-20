@@ -81,6 +81,7 @@ const fr = {
     scannerError: "Le scanner n’a pas pu démarrer. Vérifiez l’autorisation d’utiliser la caméra.",
     authError: "La connexion a échoué. Vérifiez votre adresse et réessayez.",
     cardLoading: "Chargement de l’espace commerçant…",
+    supabaseNotConfigured: "L’espace commerçant n’est pas configuré. Ajoutez NEXT_PUBLIC_SUPABASE_URL et NEXT_PUBLIC_SUPABASE_ANON_KEY aux variables Vercel, puis redéployez.",
     scannerLoading: "Ouverture du scanner…",
     deleteError: "La fiche n’a pas pu être supprimée.",
     walletDeleteError: "La carte Google Wallet n’a pas pu être supprimée.",
