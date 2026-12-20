@@ -4,8 +4,6 @@ import { fr } from "@/lib/i18n";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createSaveUrl } from "@/lib/wallet/google";
 
-export const runtime = "nodejs";
-
 const registrationSchema = z.object({
   slug: z.string().regex(/^[a-z0-9-]{2,80}$/),
   firstName: z.string().trim().min(1).max(80),

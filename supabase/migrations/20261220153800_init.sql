@@ -111,7 +111,7 @@ create or replace function public.apply_loyalty_event(
 returns setof public.loyalty_cards
 language plpgsql
 security definer
-set search_path = public
+set search_path = ''
 as $$
 declare
   target_card public.loyalty_cards;
@@ -120,6 +120,10 @@ declare
   next_rewards integer;
   event_delta integer;
 begin
+  if p_event_type is null then
+    raise exception 'INVALID_EVENT_TYPE';
+  end if;
+
   select cards.* into target_card
   from public.loyalty_cards cards
   where cards.id = p_card_id
@@ -167,14 +171,14 @@ begin
     event_delta := -target_card.current_stamps;
   end if;
 
-  update public.loyalty_cards
+  update public.loyalty_cards as cards
   set current_stamps = next_stamps,
       total_rewards_claimed = next_rewards,
       last_stamped_at = case
         when p_event_type = 'stamp' then now()
         else last_stamped_at
       end
-  where id = target_card.id
+  where cards.id = target_card.id
   returning * into target_card;
 
   insert into public.stamp_events (card_id, merchant_id, staff_id, delta, event_type)

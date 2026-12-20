@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { fr } from "@/lib/i18n";
 import "./globals.css";
 
@@ -12,6 +12,9 @@ export const metadata: Metadata = {
     statusBarStyle: "default",
   },
   applicationName: "Walty",
+};
+
+export const viewport: Viewport = {
   themeColor: "#2855d9",
 };
 

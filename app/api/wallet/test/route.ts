@@ -2,8 +2,6 @@ import { NextResponse } from "next/server";
 import { fr } from "@/lib/i18n";
 import { createSaveUrl } from "@/lib/wallet/google";
 
-export const runtime = "nodejs";
-
 export async function GET() {
   const issuerId = process.env.GOOGLE_WALLET_ISSUER_ID;
   const appUrl = process.env.NEXT_PUBLIC_APP_URL;

@@ -4,8 +4,6 @@ import { fr } from "@/lib/i18n";
 import { authenticateStaff } from "@/lib/supabase/staff";
 import { deleteCard, sendNotification, updateCard } from "@/lib/wallet/google";
 
-export const runtime = "nodejs";
-
 const actionSchema = z.object({
   cardId: z.string().uuid(),
   action: z.enum(["stamp", "undo", "reward_claim", "delete"]),
