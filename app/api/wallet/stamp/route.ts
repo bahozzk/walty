@@ -1,8 +1,8 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { z } from "zod";
 import { fr } from "@/lib/i18n";
 import { authenticateStaff } from "@/lib/supabase/staff";
-import { deleteCard, sendNotification, updateCard } from "@/lib/wallet/google";
+import { buildCardImageUrl, deleteCard, sendNotification, updateCard } from "@/lib/wallet/google";
 
 const actionSchema = z.object({
   cardId: z.string().uuid(),
@@ -32,41 +32,41 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: fr.cashier.loginRequired }, { status: 401 });
   }
 
-  const { data: card, error: cardError } = await auth.admin
-    .from("loyalty_cards")
-    .select("id, merchant_id, wallet_platform, google_object_id, current_stamps")
-    .eq("id", parsed.data.cardId)
-    .maybeSingle();
-
-  if (cardError) {
-    console.error("Unable to load loyalty card for cashier action.", cardError);
-    return NextResponse.json({ error: fr.cashier.cardLoadError }, { status: 500 });
-  }
-  if (!card) {
-    return NextResponse.json({ error: fr.cashier.cardMissing }, { status: 404 });
-  }
-
-  const { data: membership, error: membershipError } = await auth.admin
-    .from("staff_users")
-    .select("user_id")
-    .eq("user_id", auth.userId)
-    .eq("merchant_id", card.merchant_id)
-    .maybeSingle();
-
-  if (membershipError) {
-    console.error("Unable to verify cashier merchant membership.", membershipError);
-    return NextResponse.json({ error: fr.cashier.permissionCheckError }, { status: 500 });
-  }
-  if (!membership) {
-    return NextResponse.json({ error: fr.cashier.forbidden }, { status: 403 });
-  }
-
   if (parsed.data.action === "delete") {
+    const { data: card, error: cardError } = await auth.admin
+      .from("loyalty_cards")
+      .select("id, merchant_id, wallet_platform, google_object_id")
+      .eq("id", parsed.data.cardId)
+      .maybeSingle();
+
+    if (cardError) {
+      console.error("Unable to load loyalty card for cashier action.", cardError);
+      return NextResponse.json({ error: fr.cashier.cardLoadError }, { status: 500 });
+    }
+    if (!card) {
+      return NextResponse.json({ error: fr.cashier.cardMissing }, { status: 404 });
+    }
+
+    const { data: membership, error: membershipError } = await auth.admin
+      .from("staff_users")
+      .select("user_id")
+      .eq("user_id", auth.userId)
+      .eq("merchant_id", card.merchant_id)
+      .maybeSingle();
+
+    if (membershipError) {
+      console.error("Unable to verify cashier merchant membership.", membershipError);
+      return NextResponse.json({ error: fr.cashier.permissionCheckError }, { status: 500 });
+    }
+    if (!membership) {
+      return NextResponse.json({ error: fr.cashier.forbidden }, { status: 403 });
+    }
+
     if (card.wallet_platform === "google" && card.google_object_id) {
       try {
         await deleteCard(card.google_object_id);
       } catch (error) {
-        console.error("Unable to delete Google Wallet object for loyalty card.", error);
+        console.error("Unable to expire Google Wallet object for loyalty card.", error);
         return NextResponse.json({ error: fr.cashier.walletDeleteError }, { status: 502 });
       }
     }
@@ -84,8 +84,9 @@ export async function POST(request: Request) {
     return NextResponse.json({ deleted: true });
   }
 
+  // apply_loyalty_event atomically locks the card, verifies staff membership, validates rules, and writes stamp_events.
   const { data: updatedRows, error: updateError } = await auth.admin.rpc("apply_loyalty_event", {
-    p_card_id: card.id,
+    p_card_id: parsed.data.cardId,
     p_staff_id: auth.userId,
     p_event_type: parsed.data.action,
   });
@@ -99,56 +100,84 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: fr.cashier.stampSaveError }, { status: 500 });
   }
 
-  const updatedCard = updatedRows?.[0];
+  const updatedCard = Array.isArray(updatedRows) ? updatedRows[0] : updatedRows;
   if (!updatedCard) {
     return NextResponse.json({ error: fr.cashier.stampSaveError }, { status: 500 });
   }
 
-  if (card.wallet_platform === "google" && card.google_object_id) {
-    const { data: merchant, error: merchantError } = await auth.admin
-      .from("merchants")
-      .select("business_name, brand_color, stamps_required, reward_label")
-      .eq("id", card.merchant_id)
-      .single();
+  const shouldSyncGoogleWallet =
+    updatedCard.wallet_platform === "google" && Boolean(updatedCard.google_object_id);
 
-    if (merchantError) {
-      console.error("Card updated but merchant data for wallet synchronization is unavailable.", merchantError);
-      return NextResponse.json({ card: updatedCard, error: fr.cashier.cardSyncError }, { status: 502 });
-    }
-
-    const appUrl = process.env.NEXT_PUBLIC_APP_URL;
+  if (shouldSyncGoogleWallet) {
+    const appUrl = process.env.NEXT_PUBLIC_APP_URL?.trim();
     if (!appUrl) {
-      return NextResponse.json({ card: updatedCard, error: fr.cashier.appUrlMissing }, { status: 503 });
-    }
-    const heroImage = new URL("/api/card-image", appUrl);
-    heroImage.searchParams.set("count", String(updatedCard.current_stamps));
-    heroImage.searchParams.set("total", String(merchant.stamps_required));
-    heroImage.searchParams.set("name", merchant.business_name);
-    heroImage.searchParams.set("brand", merchant.business_name);
-    heroImage.searchParams.set("color", merchant.brand_color);
-    heroImage.searchParams.set("v", String(Date.now()));
-
-    try {
-      await updateCard(card.google_object_id, {
-        loyaltyPoints: {
-          label: merchant.reward_label,
-          balance: { string: `${updatedCard.current_stamps}/${merchant.stamps_required}` },
-        },
-        heroImage: { sourceUri: { uri: heroImage.toString() } },
+      console.error("Card updated but NEXT_PUBLIC_APP_URL is missing for Google Wallet sync.", {
+        cardId: updatedCard.id,
       });
+    } else {
+      const { id: cardId, merchant_id: merchantId, google_object_id: googleObjectId, current_stamps: currentStamps } = updatedCard;
+      const action = parsed.data.action;
 
-      if (parsed.data.action === "stamp" && updatedCard.current_stamps === merchant.stamps_required) {
-        await sendNotification(
-          card.google_object_id,
-          fr.wallet.milestoneHeader,
-          fr.wallet.milestoneBody.replace("{businessName}", merchant.business_name),
-        );
-      }
-    } catch (error) {
-      console.error("Card updated but Google Wallet synchronization failed.", error);
-      return NextResponse.json({ card: updatedCard, error: fr.cashier.walletSyncError }, { status: 502 });
+      after(async () => {
+        try {
+          const { data: merchant, error: merchantError } = await auth.admin
+            .from("merchants")
+            .select("business_name, brand_color, stamps_required, reward_label")
+            .eq("id", merchantId)
+            .single();
+
+          if (merchantError || !merchant) {
+            console.error("Card updated but merchant data for wallet sync is unavailable.", {
+              cardId,
+              merchantId,
+              error: merchantError,
+            });
+            return;
+          }
+
+          const heroImageUrl = buildCardImageUrl(
+            {
+              currentStamps,
+              stampsRequired: merchant.stamps_required,
+              businessName: merchant.business_name,
+              brandColor: merchant.brand_color,
+            },
+            appUrl,
+          );
+
+          await updateCard(googleObjectId, {
+            loyaltyPoints: {
+              label: merchant.reward_label,
+              balance: { string: `${currentStamps}/${merchant.stamps_required}` },
+            },
+            heroImage: {
+              sourceUri: { uri: heroImageUrl },
+              contentDescription: {
+                defaultValue: { language: "fr", value: merchant.business_name },
+              },
+            },
+          });
+
+          if (action === "stamp" && currentStamps === merchant.stamps_required) {
+            await sendNotification(
+              googleObjectId,
+              fr.wallet.milestoneHeader,
+              fr.wallet.milestoneBody.replace("{businessName}", merchant.business_name),
+            );
+          }
+        } catch (error) {
+          console.error("Card updated but background Google Wallet sync failed.", {
+            cardId,
+            action,
+            error,
+          });
+        }
+      });
     }
   }
 
-  return NextResponse.json({ card: updatedCard });
+  return NextResponse.json({
+    card: updatedCard,
+    walletSync: shouldSyncGoogleWallet ? "queued" : "none",
+  });
 }

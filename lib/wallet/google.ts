@@ -3,10 +3,31 @@ import "server-only";
 import { GoogleAuth } from "google-auth-library";
 import jwt from "jsonwebtoken";
 import { fr } from "@/lib/i18n";
-import type { WalletCardInput, WalletCardUpdate, WalletProvider } from "./types";
+import type { WalletCardUpdate, WalletProvider } from "./types";
 
 const walletApi = "https://walletobjects.googleapis.com/walletobjects/v1";
 const walletScope = "https://www.googleapis.com/auth/wallet_object.issuer";
+const tokenRefreshBufferMs = 60_000;
+const fallbackTokenTtlMs = 50 * 60_000;
+const walletRequestTimeoutMs = 10_000;
+const defaultLogoUrl = "https://placehold.co/660x660/2855d9/FFFFFF/png?text=W";
+
+interface CachedToken {
+  credentialKey: string;
+  token: string;
+  expiresAt: number;
+}
+
+interface CardImageParams {
+  currentStamps: number;
+  stampsRequired: number;
+  businessName: string;
+  brandColor: string;
+}
+
+let cachedAuth: { credentialKey: string; auth: GoogleAuth } | null = null;
+let cachedToken: CachedToken | null = null;
+let inFlightToken: { credentialKey: string; promise: Promise<string> } | null = null;
 
 function getIssuerId(): string {
   const issuerId = process.env.GOOGLE_WALLET_ISSUER_ID;
@@ -30,7 +51,7 @@ function getPrivateKey(): string {
 }
 
 function getAppUrl(): string {
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL;
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL?.trim();
   if (!appUrl) {
     throw new Error("Missing NEXT_PUBLIC_APP_URL.");
   }
@@ -45,8 +66,8 @@ function getClientEmail(): string {
   return clientEmail;
 }
 
-function getHeroImageUrl(input: WalletCardInput): string {
-  const url = new URL("/api/card-image", getAppUrl());
+export function buildCardImageUrl(input: CardImageParams, appUrl = getAppUrl()): string {
+  const url = new URL("/api/card-image", appUrl);
   url.searchParams.set("count", String(input.currentStamps));
   url.searchParams.set("total", String(input.stampsRequired));
   url.searchParams.set("name", input.businessName);
@@ -56,31 +77,88 @@ function getHeroImageUrl(input: WalletCardInput): string {
   return url.toString();
 }
 
-async function getAccessToken(): Promise<string> {
-  const auth = new GoogleAuth({
-    credentials: {
-      client_email: getClientEmail(),
-      private_key: getPrivateKey(),
-    },
-    scopes: [walletScope],
-  });
-  const client = await auth.getClient();
-  const token = await client.getAccessToken();
+function clearTokenCache(credentialKey?: string) {
+  if (!credentialKey || cachedToken?.credentialKey === credentialKey) {
+    cachedToken = null;
+  }
+}
 
-  if (!token.token) {
-    throw new Error("Google Wallet authentication did not return an access token.");
+async function getAccessToken(forceRefresh = false): Promise<{ token: string; credentialKey: string }> {
+  const clientEmail = getClientEmail();
+  const privateKey = getPrivateKey();
+  const credentialKey = `${clientEmail}|${privateKey}`;
+  const now = Date.now();
+
+  if (
+    !forceRefresh &&
+    cachedToken &&
+    cachedToken.credentialKey === credentialKey &&
+    now < cachedToken.expiresAt - tokenRefreshBufferMs
+  ) {
+    return { token: cachedToken.token, credentialKey };
   }
 
-  return token.token;
+  if (!forceRefresh && inFlightToken && inFlightToken.credentialKey === credentialKey) {
+    return { token: await inFlightToken.promise, credentialKey };
+  }
+
+  if (!cachedAuth || cachedAuth.credentialKey !== credentialKey) {
+    cachedAuth = {
+      credentialKey,
+      auth: new GoogleAuth({
+        credentials: {
+          client_email: clientEmail,
+          private_key: privateKey,
+        },
+        scopes: [walletScope],
+      }),
+    };
+    cachedToken = null;
+  }
+
+  const auth = cachedAuth.auth;
+  const promise = (async () => {
+    const client = await auth.getClient();
+    const response = await client.getAccessToken();
+    const token = response.token;
+
+    if (!token) {
+      throw new Error("Google Wallet authentication did not return an access token.");
+    }
+
+    const rawExpiry =
+      (response.res?.data as { expiry_date?: number; expires_in?: number } | undefined)?.expiry_date ??
+      ("credentials" in client ? client.credentials.expiry_date : undefined);
+    const expiresInSeconds = (response.res?.data as { expires_in?: number } | undefined)?.expires_in;
+    const expiresAt =
+      typeof rawExpiry === "number" && Number.isFinite(rawExpiry) && rawExpiry > Date.now()
+        ? rawExpiry
+        : typeof expiresInSeconds === "number" && Number.isFinite(expiresInSeconds) && expiresInSeconds > 0
+          ? Date.now() + expiresInSeconds * 1000
+          : Date.now() + fallbackTokenTtlMs;
+
+    cachedToken = { credentialKey, token, expiresAt };
+    return token;
+  })();
+
+  inFlightToken = { credentialKey, promise };
+  try {
+    return { token: await promise, credentialKey };
+  } finally {
+    if (inFlightToken?.promise === promise) {
+      inFlightToken = null;
+    }
+  }
 }
 
 async function walletRequest(
   url: string,
-  method: "PATCH" | "POST" | "DELETE",
+  method: "PATCH" | "POST",
   body?: object,
   allowNotFound = false,
+  retried = false,
 ) {
-  const accessToken = await getAccessToken();
+  const { token: accessToken, credentialKey } = await getAccessToken(retried);
   const response = await fetch(url, {
     method,
     headers: {
@@ -89,7 +167,14 @@ async function walletRequest(
     },
     body: body ? JSON.stringify(body) : undefined,
     cache: "no-store",
+    signal: AbortSignal.timeout(walletRequestTimeoutMs),
   });
+
+  if (response.status === 401 && !retried) {
+    clearTokenCache(credentialKey);
+    await walletRequest(url, method, body, allowNotFound, true);
+    return;
+  }
 
   if (!response.ok && !(allowNotFound && response.status === 404)) {
     const details = await response.text();
@@ -99,11 +184,11 @@ async function walletRequest(
 
 export const googleWalletProvider: WalletProvider = {
   createSaveUrl(input) {
-    const heroImage = getHeroImageUrl(input);
+    const heroImage = buildCardImageUrl(input);
     const logoUrl =
       input.logoUrl && /^https:\/\//i.test(input.logoUrl)
         ? input.logoUrl
-        : "https://placehold.co/660x660/2855d9/FFFFFF/png?text=W";
+        : defaultLogoUrl;
 
     const loyaltyClass = {
       id: input.classId,
@@ -183,10 +268,11 @@ export const googleWalletProvider: WalletProvider = {
   },
 
   async deleteCard(objectId: string) {
+    // Google Wallet loyaltyObject has no REST DELETE method; mark the pass EXPIRED via PATCH.
     await walletRequest(
       `${walletApi}/loyaltyObject/${encodeURIComponent(getQualifiedObjectId(objectId))}`,
-      "DELETE",
-      undefined,
+      "PATCH",
+      { state: "EXPIRED" },
       true,
     );
   },
