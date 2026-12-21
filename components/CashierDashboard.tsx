@@ -69,6 +69,22 @@ export function CashierDashboard() {
   const isActionPending = pendingAction !== null;
   const activeMerchant = selectedCard ? merchantsById[selectedCard.merchant_id] : undefined;
 
+  const resetDashboardState = useCallback(() => {
+    if (searchTimerRef.current) {
+      clearTimeout(searchTimerRef.current);
+      searchTimerRef.current = null;
+    }
+    searchSeqRef.current += 1;
+    setSelectedCard(null);
+    setResults([]);
+    setMerchantsById({});
+    setHasSearched(false);
+    setIsSearching(false);
+    setSearchText("");
+    setShowDuplicateWarning(false);
+    setScannerOpen(false);
+  }, []);
+
   useEffect(() => {
     let active = true;
     void supabase.auth.getSession().then(({ data, error }) => {
@@ -84,7 +100,7 @@ export function CashierDashboard() {
         setStatus("");
       }
       if (!session?.access_token) {
-        setMerchantsById({});
+        resetDashboardState();
       }
     });
 
@@ -92,7 +108,7 @@ export function CashierDashboard() {
       active = false;
       data.subscription.unsubscribe();
     };
-  }, [supabase]);
+  }, [resetDashboardState, supabase]);
 
   useEffect(() => {
     if (!sessionToken) return;
@@ -149,10 +165,12 @@ export function CashierDashboard() {
     setHasSearched(true);
 
     if (error) {
+      setResults([]);
       setStatus(fr.cashier.searchError);
       return;
     }
 
+    setStatus("");
     setResults((data ?? []) as LoyaltyCard[]);
   }, [supabase]);
 
@@ -211,7 +229,7 @@ export function CashierDashboard() {
     let token = scanned;
     try {
       const scannedUrl = new URL(scanned);
-      const pathMatch = scannedUrl.pathname.match(/\/card\/([0-9a-f-]{36})$/i);
+      const pathMatch = scannedUrl.pathname.match(/\/card\/([0-9a-f-]{36})\/?$/i);
       if (pathMatch) token = pathMatch[1];
     } catch {
       token = scanned;
@@ -220,6 +238,12 @@ export function CashierDashboard() {
       setStatus(fr.cashier.noResults);
       return;
     }
+
+    if (searchTimerRef.current) {
+      clearTimeout(searchTimerRef.current);
+      searchTimerRef.current = null;
+    }
+    searchSeqRef.current += 1;
 
     scanInFlightRef.current = true;
     void (async () => {
@@ -338,6 +362,10 @@ export function CashierDashboard() {
         setResults((current) => current.filter((card) => card.id !== previousCard.id));
         setSelectedCard((current) => (current?.id === previousCard.id ? null : current));
         setStatus("");
+      } else if (!result.card) {
+        setSelectedCard((current) => (current?.id === previousCard.id ? previousCard : current));
+        setResults((current) => replaceCardInList(current, previousCard));
+        setStatus(fr.cashier.actionError);
       }
     } catch {
       if (action !== "delete") {
@@ -351,14 +379,10 @@ export function CashierDashboard() {
   }
 
   async function handleSignOut() {
+    resetDashboardState();
+    setPassword("");
     const { error } = await supabase.auth.signOut();
     if (error) setStatus(fr.cashier.authError);
-    setSelectedCard(null);
-    setResults([]);
-    setMerchantsById({});
-    setHasSearched(false);
-    setSearchText("");
-    setPassword("");
   }
 
   if (isLoading) {
