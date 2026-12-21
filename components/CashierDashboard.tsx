@@ -24,6 +24,7 @@ export function CashierDashboard() {
   const [password, setPassword] = useState("");
   const [isLoading, setIsLoading] = useState(true);
   const [isSigningIn, setIsSigningIn] = useState(false);
+  const [isActionPending, setIsActionPending] = useState(false);
   const [status, setStatus] = useState("");
   const [searchText, setSearchText] = useState("");
   const [results, setResults] = useState<LoyaltyCard[]>([]);
@@ -133,7 +134,7 @@ export function CashierDashboard() {
   }, []);
 
   async function handleAction(action: "stamp" | "undo" | "reward_claim" | "delete") {
-    if (!selectedCard || !sessionToken) return;
+    if (!selectedCard || !sessionToken || isActionPending) return;
     if (action === "delete" && !window.confirm(fr.cashier.deleteConfirm)) return;
     if (action === "stamp" && selectedCard.last_stamped_at) {
       const secondsSinceLastStamp = Date.now() - new Date(selectedCard.last_stamped_at).getTime();
@@ -145,6 +146,7 @@ export function CashierDashboard() {
 
     setShowDuplicateWarning(false);
     setStatus("");
+    setIsActionPending(true);
     try {
       const response = await fetch("/api/wallet/stamp", {
         method: "POST",
@@ -173,6 +175,8 @@ export function CashierDashboard() {
       }
     } catch {
       setStatus(fr.cashier.actionError);
+    } finally {
+      setIsActionPending(false);
     }
   }
 
@@ -225,10 +229,24 @@ export function CashierDashboard() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="relative space-y-6">
+      {isActionPending ? (
+        <div
+          aria-live="assertive"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-[1px]"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="flex flex-col items-center gap-3 rounded-2xl bg-white px-7 py-6 shadow-xl">
+            <span className="size-9 animate-spin rounded-full border-4 border-slate-200 border-t-blue-700" />
+            <p className="text-sm font-medium text-slate-800">Traitement en cours…</p>
+          </div>
+        </div>
+      ) : null}
+
       <div className="flex items-center justify-between gap-4">
         <p className="text-sm text-slate-600">{fr.cashier.subtitle}</p>
-        <button className="button-secondary" onClick={handleSignOut} type="button">
+        <button className="button-secondary" disabled={isActionPending} onClick={handleSignOut} type="button">
           {fr.cashier.signOut}
         </button>
       </div>
@@ -238,6 +256,7 @@ export function CashierDashboard() {
           <h2 className="text-lg font-semibold">{fr.cashier.scannerTitle}</h2>
           <button
             className="button-secondary"
+            disabled={isActionPending}
             onClick={() => setScannerOpen((open) => !open)}
             type="button"
           >
@@ -258,14 +277,21 @@ export function CashierDashboard() {
             placeholder={fr.cashier.searchPlaceholder}
             value={searchText}
           />
-          <button className="button-primary" type="submit">{fr.cashier.search}</button>
+          <button className="button-primary" disabled={isActionPending} type="submit">
+            {fr.cashier.search}
+          </button>
         </form>
         {results.length ? (
           <ul className="divide-y divide-slate-100">
             {results.map((card) => (
               <li key={card.id} className="flex items-center justify-between gap-4 py-3">
                 <span className="font-medium">{card.first_name} {card.last_name} · {card.postal_code}</span>
-                <button className="button-secondary" onClick={() => setSelectedCard(card)} type="button">
+                <button
+                  className="button-secondary"
+                  disabled={isActionPending}
+                  onClick={() => setSelectedCard(card)}
+                  type="button"
+                >
                   {fr.cashier.stamps}: {card.current_stamps}
                 </button>
               </li>
@@ -299,10 +325,38 @@ export function CashierDashboard() {
             </p>
           ) : null}
           <div className="flex flex-wrap gap-3">
-            <button className="button-primary" onClick={() => void handleAction("stamp")} type="button">{fr.cashier.stamp}</button>
-            <button className="button-secondary" onClick={() => void handleAction("undo")} type="button">{fr.cashier.undo}</button>
-            <button className="button-secondary" onClick={() => void handleAction("reward_claim")} type="button">{fr.cashier.reward}</button>
-            <button className="button-danger" onClick={() => void handleAction("delete")} type="button">{fr.cashier.delete}</button>
+            <button
+              className="button-primary disabled:opacity-50"
+              disabled={isActionPending}
+              onClick={() => void handleAction("stamp")}
+              type="button"
+            >
+              {fr.cashier.stamp}
+            </button>
+            <button
+              className="button-secondary disabled:opacity-50"
+              disabled={isActionPending}
+              onClick={() => void handleAction("undo")}
+              type="button"
+            >
+              {fr.cashier.undo}
+            </button>
+            <button
+              className="button-secondary disabled:opacity-50"
+              disabled={isActionPending}
+              onClick={() => void handleAction("reward_claim")}
+              type="button"
+            >
+              {fr.cashier.reward}
+            </button>
+            <button
+              className="button-danger disabled:opacity-50"
+              disabled={isActionPending}
+              onClick={() => void handleAction("delete")}
+              type="button"
+            >
+              {fr.cashier.delete}
+            </button>
           </div>
         </section>
       ) : (
