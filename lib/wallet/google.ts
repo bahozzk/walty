@@ -99,19 +99,26 @@ async function walletRequest(
 
 export const googleWalletProvider: WalletProvider = {
   createSaveUrl(input) {
-    const issuerId = getIssuerId();
-    const appOrigin = new URL(getAppUrl()).origin;
     const heroImage = getHeroImageUrl(input);
+    const logoUrl =
+      input.logoUrl && /^https:\/\//i.test(input.logoUrl)
+        ? input.logoUrl
+        : "https://placehold.co/660x660/2855d9/FFFFFF/png?text=W";
+
     const loyaltyClass = {
       id: input.classId,
       issuerName: input.issuerName || fr.brand.legalName,
       programName: input.businessName,
       reviewStatus: "UNDER_REVIEW",
       hexBackgroundColor: input.brandColor,
-      programLogo: input.logoUrl
-        ? { sourceUri: { uri: input.logoUrl } }
-        : undefined,
+      programLogo: {
+        sourceUri: { uri: logoUrl },
+        contentDescription: {
+          defaultValue: { language: "fr", value: input.businessName },
+        },
+      },
     };
+
     const loyaltyObject = {
       id: input.objectId,
       classId: input.classId,
@@ -125,15 +132,21 @@ export const googleWalletProvider: WalletProvider = {
       barcode: {
         type: "QR_CODE",
         value: input.qrToken,
-        alternateText: input.qrToken,
+        alternateText: `${input.currentStamps} / ${input.stampsRequired}`,
       },
-      heroImage: { sourceUri: { uri: heroImage } },
+      heroImage: {
+        sourceUri: { uri: heroImage },
+        contentDescription: {
+          defaultValue: { language: "fr", value: input.businessName },
+        },
+      },
     };
+
     const token = jwt.sign(
       {
         iss: getClientEmail(),
         aud: "google",
-        origins: [appOrigin],
+        origins: [],
         typ: "savetowallet",
         payload: {
           loyaltyClasses: [loyaltyClass],
