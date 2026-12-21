@@ -25,8 +25,14 @@ export interface WalletCardUpdate {
     sourceUri: {
       uri: string;
     };
+    contentDescription?: {
+      defaultValue: {
+        language: string;
+        value: string;
+      };
+    };
   };
-  state?: "ACTIVE" | "INACTIVE";
+  state?: "ACTIVE" | "INACTIVE" | "EXPIRED" | "COMPLETED";
 }
 
 export interface WalletProvider {

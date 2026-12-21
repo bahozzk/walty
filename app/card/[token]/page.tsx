@@ -22,8 +22,16 @@ export default function LoyaltyCardPage({ params }: LoyaltyCardPageProps) {
   );
 }
 
+const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function getSafeBrandColor(color: string | null | undefined): string {
+  return color && /^#[\da-f]{6}$/i.test(color) ? color : "#2855d9";
+}
+
 async function LoyaltyCardContent({ params }: LoyaltyCardPageProps) {
   const { token } = await params;
+  if (!uuidRegex.test(token)) notFound();
+
   const admin = createAdminClient();
   const { data: card, error } = await admin
     .from("loyalty_cards")
@@ -39,17 +47,18 @@ async function LoyaltyCardContent({ params }: LoyaltyCardPageProps) {
   const merchant = Array.isArray(card.merchants) ? card.merchants[0] : card.merchants;
   if (!merchant) notFound();
 
+  const brandColor = getSafeBrandColor(merchant.brand_color);
   const remaining = Math.max(merchant.stamps_required - card.current_stamps, 0);
-  const baseUrl = process.env.NEXT_PUBLIC_APP_URL ?? "";
+  const baseUrl = (process.env.NEXT_PUBLIC_APP_URL ?? "").trim().replace(/\/+$/, "");
 
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-lg flex-col justify-center px-5 py-8">
       <section
         className="card-surface overflow-hidden p-0"
-        style={{ borderTop: `8px solid ${merchant.brand_color}` }}
+        style={{ borderTop: `8px solid ${brandColor}` }}
       >
         <div className="p-7 text-center">
-          <p className="text-sm font-semibold uppercase tracking-[0.16em]" style={{ color: merchant.brand_color }}>
+          <p className="text-sm font-semibold uppercase tracking-[0.16em]" style={{ color: brandColor }}>
             {fr.card.eyebrow}
           </p>
           <h1 className="mt-2 text-3xl font-semibold">{merchant.business_name}</h1>
@@ -61,7 +70,7 @@ async function LoyaltyCardContent({ params }: LoyaltyCardPageProps) {
                 className={`flex aspect-square items-center justify-center rounded-full text-sm font-semibold ${
                   index < card.current_stamps ? "text-white" : "border-2 border-dashed border-slate-200 text-slate-300"
                 }`}
-                style={index < card.current_stamps ? { backgroundColor: merchant.brand_color } : undefined}
+                style={index < card.current_stamps ? { backgroundColor: brandColor } : undefined}
               >
                 {index < card.current_stamps ? "✓" : index + 1}
               </span>

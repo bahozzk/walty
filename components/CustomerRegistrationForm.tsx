@@ -8,25 +8,28 @@ interface CustomerRegistrationFormProps {
 }
 
 export function CustomerRegistrationForm({ slug }: CustomerRegistrationFormProps) {
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submittingPlatform, setSubmittingPlatform] = useState<"google" | "web_fallback" | null>(null);
   const [error, setError] = useState("");
+  const isSubmitting = submittingPlatform !== null;
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setError("");
-    setIsSubmitting(true);
-
     const formData = new FormData(event.currentTarget);
     const submitter = (event.nativeEvent as SubmitEvent).submitter;
+    const walletPlatform =
+      submitter instanceof HTMLButtonElement && submitter.value === "web_fallback"
+        ? "web_fallback"
+        : "google";
+
+    setError("");
+    setSubmittingPlatform(walletPlatform);
+
     const payload = {
       slug,
       firstName: String(formData.get("firstName") ?? "").trim(),
       lastName: String(formData.get("lastName") ?? "").trim(),
       postalCode: String(formData.get("postalCode") ?? "").trim(),
-      walletPlatform:
-        submitter instanceof HTMLButtonElement && submitter.value === "web_fallback"
-          ? "web_fallback"
-          : "google",
+      walletPlatform,
     };
 
     try {
@@ -35,7 +38,11 @@ export function CustomerRegistrationForm({ slug }: CustomerRegistrationFormProps
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-      const result = (await response.json()) as { saveUrl?: string; cardUrl?: string; error?: string };
+      const result = (await response.json().catch(() => ({}))) as {
+        saveUrl?: string;
+        cardUrl?: string;
+        error?: string;
+      };
 
       if (!response.ok || (!result.saveUrl && !result.cardUrl)) {
         setError(result.error ?? fr.errors.walletUnavailable);
@@ -46,7 +53,7 @@ export function CustomerRegistrationForm({ slug }: CustomerRegistrationFormProps
     } catch {
       setError(fr.errors.walletUnavailable);
     } finally {
-      setIsSubmitting(false);
+      setSubmittingPlatform(null);
     }
   }
 
@@ -90,10 +97,10 @@ export function CustomerRegistrationForm({ slug }: CustomerRegistrationFormProps
       {error ? <p role="alert" className="text-sm font-medium text-red-700">{error}</p> : null}
       <div className="grid gap-3">
         <button className="button-primary w-full" disabled={isSubmitting} name="walletPlatform" type="submit" value="google">
-          {isSubmitting ? fr.registration.submitting : fr.registration.googleWallet}
+          {submittingPlatform === "google" ? fr.registration.submitting : fr.registration.googleWallet}
         </button>
         <button className="button-secondary w-full" disabled={isSubmitting} name="walletPlatform" type="submit" value="web_fallback">
-          {fr.registration.webCard}
+          {submittingPlatform === "web_fallback" ? fr.registration.submitting : fr.registration.webCard}
         </button>
       </div>
     </form>

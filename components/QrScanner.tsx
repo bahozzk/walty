@@ -11,8 +11,19 @@ interface QrScannerProps {
 
 export default function QrScanner({ onScan, onError }: QrScannerProps) {
   const scannerRef = useRef<Html5QrcodeScanner | null>(null);
+  const onScanRef = useRef(onScan);
+  const onErrorRef = useRef(onError);
 
   useEffect(() => {
+    onScanRef.current = onScan;
+  }, [onScan]);
+
+  useEffect(() => {
+    onErrorRef.current = onError;
+  }, [onError]);
+
+  useEffect(() => {
+    let active = true;
     const scanner = new Html5QrcodeScanner(
       "walty-qr-scanner",
       { fps: 10, qrbox: { width: 240, height: 240 }, rememberLastUsedCamera: true },
@@ -20,18 +31,21 @@ export default function QrScanner({ onScan, onError }: QrScannerProps) {
     );
     scannerRef.current = scanner;
     scanner.render(
-      (decodedText) => onScan(decodedText),
+      (decodedText) => onScanRef.current(decodedText),
       () => undefined,
     );
 
     return () => {
+      active = false;
       const currentScanner = scannerRef.current;
       scannerRef.current = null;
       if (currentScanner) {
-        void currentScanner.clear().catch(() => onError(fr.cashier.scannerError));
+        void currentScanner.clear().catch(() => {
+          if (active) onErrorRef.current(fr.cashier.scannerError);
+        });
       }
     };
-  }, [onError, onScan]);
+  }, []);
 
   return <div id="walty-qr-scanner" className="overflow-hidden rounded-2xl" />;
 }

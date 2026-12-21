@@ -5,10 +5,10 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { createSaveUrl } from "@/lib/wallet/google";
 
 const registrationSchema = z.object({
-  slug: z.string().regex(/^[a-z0-9-]{2,80}$/),
+  slug: z.string().trim().regex(/^[a-z0-9-]{2,80}$/),
   firstName: z.string().trim().min(1).max(80),
   lastName: z.string().trim().min(1).max(80),
-  postalCode: z.string().regex(/^\d{5}$/),
+  postalCode: z.string().trim().regex(/^\d{5}$/),
   walletPlatform: z.enum(["google", "web_fallback"]).default("google"),
 }).strict();
 
@@ -16,6 +16,11 @@ export async function POST(request: Request) {
   const parsed = registrationSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
     return NextResponse.json({ error: fr.errors.invalidRegistration }, { status: 400 });
+  }
+
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL?.trim();
+  if (!appUrl || !URL.canParse(appUrl)) {
+    return NextResponse.json({ error: fr.api.appUrlNotConfigured }, { status: 503 });
   }
 
   const admin = createAdminClient();
@@ -31,11 +36,6 @@ export async function POST(request: Request) {
   }
   if (!merchant) {
     return NextResponse.json({ error: fr.api.merchantUnavailable }, { status: 404 });
-  }
-
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL;
-  if (!appUrl) {
-    return NextResponse.json({ error: fr.api.appUrlNotConfigured }, { status: 503 });
   }
 
   const qrToken = crypto.randomUUID();

@@ -1,16 +1,16 @@
-import type { WalletCardInput, WalletCardUpdate, WalletProvider } from "./types";
+import type { WalletProvider } from "./types";
 
 export const appleWalletProvider: WalletProvider = {
-  createSaveUrl(_input: WalletCardInput): string {
+  createSaveUrl(): string {
     throw new Error("Apple Wallet integration is not implemented yet.");
   },
-  async updateCard(_objectId: string, _payload: WalletCardUpdate): Promise<void> {
+  async updateCard(): Promise<void> {
     throw new Error("Apple Wallet integration is not implemented yet.");
   },
-  async sendNotification(_objectId: string, _header: string, _body: string): Promise<void> {
+  async sendNotification(): Promise<void> {
     throw new Error("Apple Wallet integration is not implemented yet.");
   },
-  async deleteCard(_objectId: string): Promise<void> {
+  async deleteCard(): Promise<void> {
     throw new Error("Apple Wallet integration is not implemented yet.");
   },
 };
