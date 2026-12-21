@@ -1,5 +1,6 @@
 import "server-only";
 
+import { createHash } from "node:crypto";
 import { GoogleAuth } from "google-auth-library";
 import jwt from "jsonwebtoken";
 import { fr } from "@/lib/i18n";
@@ -66,6 +67,14 @@ function getClientEmail(): string {
   return clientEmail;
 }
 
+function buildCredentialKey(clientEmail: string, privateKey: string): string {
+  return createHash("sha256")
+    .update(clientEmail)
+    .update("\0")
+    .update(privateKey)
+    .digest("hex");
+}
+
 export function buildCardImageUrl(input: CardImageParams, appUrl = getAppUrl()): string {
   const url = new URL("/api/card-image", appUrl);
   url.searchParams.set("count", String(input.currentStamps));
@@ -77,8 +86,14 @@ export function buildCardImageUrl(input: CardImageParams, appUrl = getAppUrl()):
   return url.toString();
 }
 
-function clearTokenCache(credentialKey?: string) {
-  if (!credentialKey || cachedToken?.credentialKey === credentialKey) {
+function clearTokenCache(credentialKey?: string, failedToken?: string) {
+  if (!credentialKey || cachedAuth?.credentialKey === credentialKey) {
+    cachedAuth = null;
+  }
+  if (
+    !credentialKey ||
+    (cachedToken?.credentialKey === credentialKey && (!failedToken || cachedToken.token === failedToken))
+  ) {
     cachedToken = null;
   }
 }
@@ -86,7 +101,7 @@ function clearTokenCache(credentialKey?: string) {
 async function getAccessToken(forceRefresh = false): Promise<{ token: string; credentialKey: string }> {
   const clientEmail = getClientEmail();
   const privateKey = getPrivateKey();
-  const credentialKey = `${clientEmail}|${privateKey}`;
+  const credentialKey = buildCredentialKey(clientEmail, privateKey);
   const now = Date.now();
 
   if (
@@ -102,7 +117,7 @@ async function getAccessToken(forceRefresh = false): Promise<{ token: string; cr
     return { token: await inFlightToken.promise, credentialKey };
   }
 
-  if (!cachedAuth || cachedAuth.credentialKey !== credentialKey) {
+  if (forceRefresh || !cachedAuth || cachedAuth.credentialKey !== credentialKey) {
     cachedAuth = {
       credentialKey,
       auth: new GoogleAuth({
@@ -137,7 +152,9 @@ async function getAccessToken(forceRefresh = false): Promise<{ token: string; cr
           ? Date.now() + expiresInSeconds * 1000
           : Date.now() + fallbackTokenTtlMs;
 
-    cachedToken = { credentialKey, token, expiresAt };
+    if (cachedAuth?.credentialKey === credentialKey) {
+      cachedToken = { credentialKey, token, expiresAt };
+    }
     return token;
   })();
 
@@ -171,7 +188,8 @@ async function walletRequest(
   });
 
   if (response.status === 401 && !retried) {
-    clearTokenCache(credentialKey);
+    void response.body?.cancel();
+    clearTokenCache(credentialKey, accessToken);
     await walletRequest(url, method, body, allowNotFound, true);
     return;
   }
