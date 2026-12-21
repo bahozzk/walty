@@ -132,7 +132,7 @@ export const googleWalletProvider: WalletProvider = {
       barcode: {
         type: "QR_CODE",
         value: input.qrToken,
-        alternateText: `${input.currentStamps} / ${input.stampsRequired}`,
+        alternateText: input.firstName.trim().toLocaleUpperCase("fr-FR"),
       },
       heroImage: {
         sourceUri: { uri: heroImage },
