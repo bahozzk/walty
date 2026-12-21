@@ -14,6 +14,8 @@ export async function GET(request: Request) {
   const name = (searchParams.get("name") ?? searchParams.get("brand") ?? "Walty").slice(0, 48);
   const color = getColor(searchParams.get("color"));
 
+  const stampSize = total > 10 ? 64 : 78;
+
   return new ImageResponse(
     (
       <div
@@ -28,7 +30,7 @@ export async function GET(request: Request) {
           width: "100%",
         }}
       >
-        <div style={{ display: "flex", flexDirection: "column", gap: 20, maxWidth: "44%" }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 20, maxWidth: "46%" }}>
           <div style={{ color, fontSize: 26, fontWeight: 700 }}>{fr.brand.name}</div>
           <div style={{ fontSize: 42, fontWeight: 700, lineHeight: 1.15 }}>{name}</div>
           <div style={{ color: "#64748b", fontSize: 24 }}>
@@ -39,7 +41,9 @@ export async function GET(request: Request) {
           style={{
             display: "flex",
             flexWrap: "wrap",
-            gap: 12,
+            gap: 14,
+            justifyContent: "flex-end",
+            width: 460,
           }}
         >
           {Array.from({ length: total }, (_, index) => (
@@ -48,12 +52,14 @@ export async function GET(request: Request) {
               style={{
                 alignItems: "center",
                 backgroundColor: index < count ? color : "#e2e8f0",
-                borderRadius: "50%",
+                borderRadius: 9999,
                 color: "#ffffff",
                 display: "flex",
-                fontSize: 25,
+                fontSize: total > 10 ? 22 : 28,
                 fontWeight: 700,
+                height: stampSize,
                 justifyContent: "center",
+                width: stampSize,
               }}
             >
               {index < count ? "✓" : ""}
