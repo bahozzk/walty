@@ -107,11 +107,12 @@ export async function POST(request: Request) {
 
   const shouldSyncGoogleWallet =
     updatedCard.wallet_platform === "google" && Boolean(updatedCard.google_object_id);
+  let walletSyncQueued = false;
 
   if (shouldSyncGoogleWallet) {
     const appUrl = process.env.NEXT_PUBLIC_APP_URL?.trim();
-    if (!appUrl) {
-      console.error("Card updated but NEXT_PUBLIC_APP_URL is missing for Google Wallet sync.", {
+    if (!appUrl || !URL.canParse(appUrl)) {
+      console.error("Card updated but NEXT_PUBLIC_APP_URL is missing or invalid for Google Wallet sync.", {
         cardId: updatedCard.id,
       });
     } else {
@@ -162,7 +163,7 @@ export async function POST(request: Request) {
             await sendNotification(
               googleObjectId,
               fr.wallet.milestoneHeader,
-              fr.wallet.milestoneBody.replace("{businessName}", merchant.business_name),
+              fr.wallet.milestoneBody.replace("{businessName}", () => merchant.business_name),
             );
           }
         } catch (error) {
@@ -173,11 +174,13 @@ export async function POST(request: Request) {
           });
         }
       });
+
+      walletSyncQueued = true;
     }
   }
 
   return NextResponse.json({
     card: updatedCard,
-    walletSync: shouldSyncGoogleWallet ? "queued" : "none",
+    walletSync: walletSyncQueued ? "queued" : "none",
   });
 }
