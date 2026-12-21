@@ -20,7 +20,7 @@ export async function GET(request: Request) {
   const stampGridWidth = total > 10 ? 390 : 460;
 
   try {
-    return new ImageResponse(
+    const image = new ImageResponse(
       (
         <div
           style={{
@@ -90,10 +90,13 @@ export async function GET(request: Request) {
         height: 628,
         width: 1200,
         headers: {
-          "Cache-Control": "public, max-age=86400, s-maxage=31536000, stale-while-revalidate=604800",
+          "cache-control": "public, max-age=86400, s-maxage=31536000, stale-while-revalidate=604800",
         },
       },
     );
+
+    const body = await image.arrayBuffer();
+    return new Response(body, { headers: image.headers });
   } catch (error) {
     console.error("Failed to render loyalty card image.", error);
     return new Response("Failed to generate card image.", { status: 500 });
