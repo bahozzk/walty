@@ -21,6 +21,7 @@ export function CashierDashboard() {
   const supabase = useMemo(() => createClient(), []);
   const [sessionToken, setSessionToken] = useState("");
   const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [isLoading, setIsLoading] = useState(true);
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [status, setStatus] = useState("");
@@ -80,8 +81,16 @@ export function CashierDashboard() {
     event.preventDefault();
     setIsSigningIn(true);
     setStatus("");
-    const { error } = await supabase.auth.signInWithOtp({ email: email.trim() });
-    setStatus(error ? fr.cashier.authError : fr.cashier.signedOut);
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email: email.trim(),
+      password,
+    });
+    if (error) {
+      setStatus("E-mail ou mot de passe incorrect.");
+    } else if (data.session?.access_token) {
+      setSessionToken(data.session.access_token);
+      setPassword("");
+    }
     setIsSigningIn(false);
   }
 
@@ -172,6 +181,7 @@ export function CashierDashboard() {
     if (error) setStatus(fr.cashier.authError);
     setSelectedCard(null);
     setResults([]);
+    setPassword("");
   }
 
   if (isLoading) {
@@ -194,10 +204,21 @@ export function CashierDashboard() {
               value={email}
             />
           </label>
+          <label className="field-label mt-4">
+            Mot de passe
+            <input
+              autoComplete="current-password"
+              className="field-input"
+              onChange={(event) => setPassword(event.target.value)}
+              required
+              type="password"
+              value={password}
+            />
+          </label>
         </div>
-        {status ? <p role="status" className="text-sm text-slate-600">{status}</p> : null}
+        {status ? <p role="status" className="text-sm text-red-600">{status}</p> : null}
         <button className="button-primary w-full" disabled={isSigningIn} type="submit">
-          {isSigningIn ? fr.cashier.signingIn : fr.cashier.signIn}
+          {isSigningIn ? fr.cashier.signingIn : "Se connecter"}
         </button>
       </form>
     );
