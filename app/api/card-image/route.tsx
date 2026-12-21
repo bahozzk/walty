@@ -37,10 +37,9 @@ export async function GET(request: Request) {
         </div>
         <div
           style={{
-            display: "grid",
-            gap: 18,
-            gridTemplateColumns: "repeat(5, 68px)",
-            gridTemplateRows: `repeat(${Math.ceil(total / 5)}, 68px)`,
+            display: "flex",
+            flexWrap: "wrap",
+            gap: 12,
           }}
         >
           {Array.from({ length: total }, (_, index) => (
