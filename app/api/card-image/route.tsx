@@ -15,6 +15,7 @@ export async function GET(request: Request) {
   const color = getColor(searchParams.get("color"));
 
   const stampSize = total > 10 ? 64 : 78;
+  const iconSize = total > 10 ? 28 : 34;
 
   return new ImageResponse(
     (
@@ -31,10 +32,14 @@ export async function GET(request: Request) {
         }}
       >
         <div style={{ display: "flex", flexDirection: "column", gap: 20, maxWidth: "46%" }}>
-          <div style={{ color, fontSize: 26, fontWeight: 700 }}>{fr.brand.name}</div>
-          <div style={{ fontSize: 42, fontWeight: 700, lineHeight: 1.15 }}>{name}</div>
-          <div style={{ color: "#64748b", fontSize: 24 }}>
-            {count} / {total} {fr.card.stamps}
+          <div style={{ color, display: "flex", fontSize: 26, fontWeight: 700 }}>
+            {fr.brand.name}
+          </div>
+          <div style={{ display: "flex", fontSize: 42, fontWeight: 700, lineHeight: 1.15 }}>
+            {name}
+          </div>
+          <div style={{ color: "#64748b", display: "flex", fontSize: 24 }}>
+            {`${count} / ${total} ${fr.card.stamps}`}
           </div>
         </div>
         <div
@@ -53,16 +58,26 @@ export async function GET(request: Request) {
                 alignItems: "center",
                 backgroundColor: index < count ? color : "#e2e8f0",
                 borderRadius: 9999,
-                color: "#ffffff",
                 display: "flex",
-                fontSize: total > 10 ? 22 : 28,
-                fontWeight: 700,
                 height: stampSize,
                 justifyContent: "center",
                 width: stampSize,
               }}
             >
-              {index < count ? "✓" : ""}
+              {index < count ? (
+                <svg
+                  width={iconSize}
+                  height={iconSize}
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="#ffffff"
+                  strokeWidth="3.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <polyline points="20 6 9 17 4 12" />
+                </svg>
+              ) : null}
             </div>
           ))}
         </div>
