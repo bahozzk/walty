@@ -12,6 +12,7 @@ import { fr } from "@/lib/i18n";
 
 interface PasskeyCardSummary {
   token: string;
+  merchant_id?: string;
   stamps_count: number;
   rewards_available: number;
   rewards_redeemed: number;
@@ -25,7 +26,7 @@ interface PasskeySession {
 interface PasskeyButtonProps {
   cardToken: string;
   displayName?: string;
-  isLinked: boolean;
+  hasPasskey: boolean;
 }
 
 function isPasskeySupported(): boolean {
@@ -39,12 +40,12 @@ function isUserCancelledError(error: unknown): boolean {
   );
 }
 
-export function PasskeyButton({ cardToken, displayName, isLinked }: PasskeyButtonProps) {
+export function PasskeyButton({ cardToken, displayName, hasPasskey }: PasskeyButtonProps) {
   const [supported, setSupported] = useState(true);
-  const [busyAction, setBusyAction] = useState<"register" | "login" | "logout" | null>(null);
+  const [busyAction, setBusyAction] = useState<"register" | "logout" | null>(null);
   const [statusMessage, setStatusMessage] = useState("");
   const [session, setSession] = useState<PasskeySession | null>(null);
-  const [linked, setLinked] = useState(isLinked);
+  const [linked, setLinked] = useState(hasPasskey);
 
   useEffect(() => {
     setSupported(isPasskeySupported());
@@ -68,7 +69,7 @@ export function PasskeyButton({ cardToken, displayName, isLinked }: PasskeyButto
           setLinked(true);
         }
       } catch {
-        // Silent: unauthenticated visitors simply see the sign-in / save buttons.
+        // Silent: unauthenticated visitors simply see the register CTA when no passkey exists.
       }
     }
 
@@ -134,6 +135,10 @@ export function PasskeyButton({ cardToken, displayName, isLinked }: PasskeyButto
         body: JSON.stringify({ response: attestationResponse }),
       });
 
+      if (verifyRes.status === 403) {
+        setStatusMessage(fr.passkey.alreadyLinked);
+        return;
+      }
       if (!verifyRes.ok) {
         setStatusMessage(fr.passkey.error);
         return;
@@ -142,49 +147,6 @@ export function PasskeyButton({ cardToken, displayName, isLinked }: PasskeyButto
       setLinked(true);
       await refreshSession();
       setStatusMessage(fr.passkey.linked);
-    } catch (error) {
-      setStatusMessage(isUserCancelledError(error) ? fr.passkey.cancelled : fr.passkey.error);
-    } finally {
-      setBusyAction(null);
-    }
-  }
-
-  async function handleSignIn() {
-    if (!isPasskeySupported()) {
-      setSupported(false);
-      setStatusMessage(fr.passkey.unsupported);
-      return;
-    }
-
-    setBusyAction("login");
-    setStatusMessage("");
-
-    try {
-      const optionsRes = await fetch("/api/auth/passkey/login/options", {
-        method: "POST",
-      });
-
-      if (!optionsRes.ok) {
-        setStatusMessage(fr.passkey.error);
-        return;
-      }
-
-      const optionsJSON = (await optionsRes.json()) as PublicKeyCredentialRequestOptionsJSON;
-      const assertionResponse = await startAuthentication({ optionsJSON });
-
-      const verifyRes = await fetch("/api/auth/passkey/login/verify", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ response: assertionResponse }),
-      });
-
-      if (!verifyRes.ok) {
-        setStatusMessage(fr.passkey.error);
-        return;
-      }
-
-      await refreshSession();
-      setStatusMessage("");
     } catch (error) {
       setStatusMessage(isUserCancelledError(error) ? fr.passkey.cancelled : fr.passkey.error);
     } finally {
@@ -213,7 +175,9 @@ export function PasskeyButton({ cardToken, displayName, isLinked }: PasskeyButto
     <div className="space-y-3">
       <div>
         <h2 className="font-semibold text-slate-900">{fr.passkey.title}</h2>
-        <p className="mt-1 text-sm leading-6 text-slate-600">{fr.passkey.description}</p>
+        <p className="mt-1 text-sm leading-6 text-slate-600">
+          {linked ? fr.passkey.cardSaved : fr.passkey.description}
+        </p>
       </div>
 
       {!supported ? (
@@ -229,20 +193,11 @@ export function PasskeyButton({ cardToken, displayName, isLinked }: PasskeyButto
               onClick={handleRegister}
               type="button"
             >
-              {busyAction === "register" ? fr.passkey.linking : fr.passkey.linkCard}
+              {busyAction === "register" ? fr.passkey.linking : fr.passkey.addForCard}
             </button>
           ) : null}
 
-          {!session ? (
-            <button
-              className="button-secondary w-full"
-              disabled={isBusy}
-              onClick={handleSignIn}
-              type="button"
-            >
-              {busyAction === "login" ? fr.passkey.signingIn : fr.passkey.signIn}
-            </button>
-          ) : (
+          {session ? (
             <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-3.5 text-left">
               <div className="flex items-center justify-between gap-2">
                 <p className="text-sm font-medium text-slate-800">
@@ -301,10 +256,112 @@ export function PasskeyButton({ cardToken, displayName, isLinked }: PasskeyButto
                 )}
               </div>
             </div>
-          )}
+          ) : null}
         </div>
       )}
 
+      {statusMessage ? (
+        <p className="text-sm text-slate-700" role="status">
+          {statusMessage}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+interface PasskeySignInButtonProps {
+  merchantId?: string;
+}
+
+export function PasskeySignInButton({ merchantId }: PasskeySignInButtonProps) {
+  const [supported, setSupported] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [statusMessage, setStatusMessage] = useState("");
+
+  useEffect(() => {
+    setSupported(isPasskeySupported());
+  }, []);
+
+  async function handleSignIn() {
+    if (!isPasskeySupported()) {
+      setSupported(false);
+      setStatusMessage(fr.passkey.unsupported);
+      return;
+    }
+
+    setBusy(true);
+    setStatusMessage("");
+
+    try {
+      const optionsRes = await fetch("/api/auth/passkey/login/options", {
+        method: "POST",
+      });
+
+      if (!optionsRes.ok) {
+        setStatusMessage(fr.passkey.error);
+        return;
+      }
+
+      const optionsJSON = (await optionsRes.json()) as PublicKeyCredentialRequestOptionsJSON;
+      const assertionResponse = await startAuthentication({ optionsJSON });
+
+      const verifyRes = await fetch("/api/auth/passkey/login/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ response: assertionResponse }),
+      });
+
+      if (!verifyRes.ok) {
+        setStatusMessage(fr.passkey.error);
+        return;
+      }
+
+      const meRes = await fetch("/api/auth/passkey/me", { cache: "no-store" });
+      if (!meRes.ok) {
+        setStatusMessage(fr.passkey.error);
+        return;
+      }
+
+      const data = (await meRes.json()) as {
+        cards?: PasskeyCardSummary[];
+      };
+      const cards = data.cards ?? [];
+      const targetCard =
+        (merchantId ? cards.find((card) => card.merchant_id === merchantId) : undefined) ??
+        cards[0];
+
+      if (!targetCard) {
+        setStatusMessage(fr.passkey.noCards);
+        return;
+      }
+
+      window.location.assign(`/card/${targetCard.token}`);
+    } catch (error) {
+      setStatusMessage(isUserCancelledError(error) ? fr.passkey.cancelled : fr.passkey.error);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!supported) {
+    return (
+      <p className="rounded-lg bg-slate-100 px-3 py-2 text-sm text-slate-700" role="status">
+        {fr.passkey.unsupported}
+      </p>
+    );
+  }
+
+  return (
+    <div className="space-y-2.5 text-center">
+      <p className="text-sm font-medium text-slate-600">{fr.passkey.alreadyHaveAccount}</p>
+      <button
+        className="button-secondary w-full"
+        disabled={busy}
+        onClick={handleSignIn}
+        type="button"
+      >
+        {busy ? fr.passkey.signingIn : fr.passkey.signIn}
+      </button>
       {statusMessage ? (
         <p className="text-sm text-slate-700" role="status">
           {statusMessage}

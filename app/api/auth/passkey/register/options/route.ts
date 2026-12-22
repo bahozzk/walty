@@ -36,6 +36,7 @@ export async function POST(request: Request) {
   const sessionCustomerId = session?.customerId ?? null;
 
   let linkedCardId: string | null = null;
+  let effectiveCustomerId: string | null = sessionCustomerId;
   if (parsed.data.cardToken) {
     const { data: card, error: cardError } = await admin
       .from("loyalty_cards")
@@ -51,7 +52,19 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Loyalty card not found." }, { status: 404 });
     }
     if (card.customer_id && card.customer_id !== sessionCustomerId) {
-      return NextResponse.json({ error: "Card is already linked to another account." }, { status: 403 });
+      const { count: passkeyCount, error: passkeyCountError } = await admin
+        .from("passkey_credentials")
+        .select("id", { count: "exact", head: true })
+        .eq("customer_id", card.customer_id);
+
+      if (passkeyCountError) {
+        console.error("Unable to check existing passkeys for loyalty card.", passkeyCountError);
+        return NextResponse.json({ error: "Unable to verify loyalty card." }, { status: 500 });
+      }
+      if ((passkeyCount ?? 0) > 0) {
+        return NextResponse.json({ error: "Card is already linked to another account." }, { status: 403 });
+      }
+      effectiveCustomerId = card.customer_id;
     }
     linkedCardId = card.id;
   }
@@ -59,13 +72,13 @@ export async function POST(request: Request) {
   let existingDisplayName: string | null = null;
   let excludeCredentials: { id: string; transports?: AuthenticatorTransport[] }[] = [];
 
-  if (sessionCustomerId) {
+  if (effectiveCustomerId) {
     const [{ data: customer }, { data: credentials }] = await Promise.all([
-      admin.from("customers").select("display_name").eq("id", sessionCustomerId).maybeSingle(),
+      admin.from("customers").select("display_name").eq("id", effectiveCustomerId).maybeSingle(),
       admin
         .from("passkey_credentials")
         .select("credential_id, transports")
-        .eq("customer_id", sessionCustomerId),
+        .eq("customer_id", effectiveCustomerId),
     ]);
 
     existingDisplayName = customer?.display_name ?? null;
@@ -75,9 +88,9 @@ export async function POST(request: Request) {
     }));
   }
 
-  const webAuthnUserId = sessionCustomerId ?? crypto.randomUUID();
+  const webAuthnUserId = effectiveCustomerId ?? crypto.randomUUID();
   const resolvedDisplayName = parsed.data.displayName ?? existingDisplayName ?? "Client";
-  const resolvedUserName = sessionCustomerId ?? parsed.data.cardToken ?? resolvedDisplayName;
+  const resolvedUserName = effectiveCustomerId ?? parsed.data.cardToken ?? resolvedDisplayName;
 
   const options = await generateRegistrationOptions({
     rpName: rp.rpName,
@@ -97,7 +110,7 @@ export async function POST(request: Request) {
     challenge: options.challenge,
     purpose: "register",
     rpId: rp.rpID,
-    customerId: sessionCustomerId,
+    customerId: effectiveCustomerId,
     metadata: {
       displayName: parsed.data.displayName ?? existingDisplayName ?? null,
       cardId: linkedCardId,
