@@ -1,9 +1,32 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import {
+  Camera,
+  CameraOff,
+  CheckCircle2,
+  Clock,
+  Gift,
+  Minus,
+  Plus,
+  ScanBarcode,
+  Search,
+  Trash2,
+} from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { fr } from "@/lib/i18n";
+import { AppShell } from "./AppShell";
 import { QrScannerLoader } from "./QrScannerLoader";
+import { StaffAuthCard } from "./StaffAuthCard";
+import {
+  ConfirmBar,
+  EmptyState,
+  InlineToast,
+  SkeletonCard,
+  StatusPill,
+  formatRelativeFr,
+  type PillTone,
+} from "./UiPrimitives";
 
 interface LoyaltyCard {
   id: string;
@@ -28,6 +51,11 @@ interface MerchantSummary {
 
 type CashierAction = "stamp_add" | "stamp_remove" | "reward_redeem" | "delete";
 
+interface ToastState {
+  message: string;
+  tone: PillTone;
+}
+
 const tokenRegex = /^[a-z0-9_-]{8,128}$/i;
 const searchDebounceMs = 250;
 
@@ -37,6 +65,26 @@ function replaceCardInList(cards: LoyaltyCard[], updated: LoyaltyCard): LoyaltyC
 
 function getCardDisplayName(card: LoyaltyCard): string {
   return card.customer_display_name?.trim() || card.token.slice(0, 12);
+}
+
+function formatLastVisit(isoDate: string | null): { relative: string; exact: string } | null {
+  if (!isoDate) return null;
+  const parsed = new Date(isoDate);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return {
+    relative: formatRelativeFr(isoDate),
+    exact: parsed.toLocaleString("fr-FR"),
+  };
+}
+
+function triggerHaptic(pattern: number | number[] = 40) {
+  try {
+    if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+      navigator.vibrate(pattern);
+    }
+  } catch {
+    // Ignore haptic errors on unsupported devices
+  }
 }
 
 export function CashierDashboard() {
@@ -50,12 +98,13 @@ export function CashierDashboard() {
   const [isSearching, setIsSearching] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
   const [pendingAction, setPendingAction] = useState<CashierAction | null>(null);
-  const [status, setStatus] = useState("");
+  const [toast, setToast] = useState<ToastState | null>(null);
   const [searchText, setSearchText] = useState("");
   const [results, setResults] = useState<LoyaltyCard[]>([]);
   const [selectedCard, setSelectedCard] = useState<LoyaltyCard | null>(null);
   const [scannerOpen, setScannerOpen] = useState(false);
   const [showDuplicateWarning, setShowDuplicateWarning] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [hidActive, setHidActive] = useState(false);
 
   const searchSeqRef = useRef(0);
@@ -66,6 +115,14 @@ export function CashierDashboard() {
   const hidResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isActionPending = pendingAction !== null;
   const activeMerchant = selectedCard ? merchantsById[selectedCard.merchant_id] : undefined;
+
+  const setStatus = useCallback((message: string, tone: PillTone = "info") => {
+    if (!message) {
+      setToast(null);
+      return;
+    }
+    setToast({ message, tone });
+  }, []);
 
   const resetDashboardState = useCallback(() => {
     if (searchTimerRef.current) {
@@ -80,6 +137,7 @@ export function CashierDashboard() {
     setIsSearching(false);
     setSearchText("");
     setShowDuplicateWarning(false);
+    setConfirmDeleteOpen(false);
     setScannerOpen(false);
   }, []);
 
@@ -131,7 +189,7 @@ export function CashierDashboard() {
     let active = true;
     void supabase.auth.getSession().then(({ data, error }) => {
       if (!active) return;
-      if (error) setStatus(fr.cashier.authError);
+      if (error) setStatus(fr.cashier.authError, "danger");
       setSessionToken(data.session?.access_token ?? "");
       setIsLoading(false);
     });
@@ -150,7 +208,7 @@ export function CashierDashboard() {
       active = false;
       data.subscription.unsubscribe();
     };
-  }, [resetDashboardState, supabase]);
+  }, [resetDashboardState, setStatus, supabase]);
 
   useEffect(() => {
     if (!sessionToken) return;
@@ -194,7 +252,7 @@ export function CashierDashboard() {
 
       if (error) {
         setResults([]);
-        setStatus(error);
+        setStatus(error, "danger");
         return;
       }
 
@@ -202,7 +260,7 @@ export function CashierDashboard() {
       setStatus("");
       setResults(cards);
     },
-    [fetchMerchantCards, mergeMerchants, sessionToken],
+    [fetchMerchantCards, mergeMerchants, setStatus, sessionToken],
   );
 
   const handleSearchChange = useCallback(
@@ -236,7 +294,7 @@ export function CashierDashboard() {
       password,
     });
     if (error) {
-      setStatus(fr.cashier.invalidCredentials);
+      setStatus(fr.cashier.invalidCredentials, "danger");
     } else if (data.session?.access_token) {
       setSessionToken(data.session.access_token);
       setPassword("");
@@ -251,11 +309,15 @@ export function CashierDashboard() {
     await searchCards(searchText);
   }
 
-  const selectCard = useCallback((card: LoyaltyCard) => {
-    setSelectedCard(card);
-    setShowDuplicateWarning(false);
-    setStatus("");
-  }, []);
+  const selectCard = useCallback(
+    (card: LoyaltyCard) => {
+      setSelectedCard(card);
+      setShowDuplicateWarning(false);
+      setConfirmDeleteOpen(false);
+      setStatus("");
+    },
+    [setStatus],
+  );
 
   const handleScan = useCallback(
     (value: string) => {
@@ -270,7 +332,7 @@ export function CashierDashboard() {
         token = scanned;
       }
       if (!tokenRegex.test(token)) {
-        setStatus(fr.cashier.noResults);
+        setStatus(fr.cashier.noResults, "warning");
         return;
       }
 
@@ -286,7 +348,7 @@ export function CashierDashboard() {
           const { merchants, cards, error } = await fetchMerchantCards({ token });
 
           if (error || cards.length === 0) {
-            setStatus(error ?? fr.cashier.noResults);
+            setStatus(error ?? fr.cashier.noResults, "warning");
             return;
           }
           mergeMerchants(merchants);
@@ -295,17 +357,22 @@ export function CashierDashboard() {
           setResults([card]);
           setHasSearched(true);
           setScannerOpen(false);
+          triggerHaptic(40);
+          setStatus(getCardDisplayName(card), "success");
         } finally {
           scanInFlightRef.current = false;
         }
       })();
     },
-    [fetchMerchantCards, isActionPending, mergeMerchants, selectCard, sessionToken],
+    [fetchMerchantCards, isActionPending, mergeMerchants, selectCard, sessionToken, setStatus],
   );
 
-  const handleScannerError = useCallback((message: string) => {
-    setStatus(message);
-  }, []);
+  const handleScannerError = useCallback(
+    (message: string) => {
+      setStatus(message, "danger");
+    },
+    [setStatus],
+  );
 
   useEffect(() => {
     if (!sessionToken) return;
@@ -379,7 +446,11 @@ export function CashierDashboard() {
 
   async function handleAction(action: CashierAction) {
     if (!selectedCard || !sessionToken || isActionPending) return;
-    if (action === "delete" && !window.confirm(fr.cashier.deleteConfirm)) return;
+
+    if (action === "delete" && !confirmDeleteOpen) {
+      setConfirmDeleteOpen(true);
+      return;
+    }
 
     if (action === "stamp_add" && selectedCard.last_visit_at) {
       const msSinceLastVisit = Date.now() - new Date(selectedCard.last_visit_at).getTime();
@@ -390,18 +461,19 @@ export function CashierDashboard() {
     }
 
     if (action === "stamp_remove" && selectedCard.stamps_count <= 0) {
-      setStatus(fr.cashier.noStampToUndo);
+      setStatus(fr.cashier.noStampToUndo, "warning");
       return;
     }
 
     if (action === "reward_redeem" && selectedCard.rewards_available <= 0) {
-      setStatus(fr.cashier.rewardNotReady);
+      setStatus(fr.cashier.rewardNotReady, "warning");
       return;
     }
 
     const previousCard = selectedCard;
     const idempotencyKey = action === "delete" ? undefined : crypto.randomUUID();
     setShowDuplicateWarning(false);
+    setConfirmDeleteOpen(false);
     setStatus("");
     setPendingAction(action);
 
@@ -419,8 +491,13 @@ export function CashierDashboard() {
         action === "stamp_add"
           ? {
               ...previousCard,
-              stamps_count: rolledReward && activeMerchant ? nextStamps - activeMerchant.stamp_target : nextStamps,
-              rewards_available: rolledReward ? previousCard.rewards_available + 1 : previousCard.rewards_available,
+              stamps_count:
+                rolledReward && activeMerchant
+                  ? nextStamps - activeMerchant.stamp_target
+                  : nextStamps,
+              rewards_available: rolledReward
+                ? previousCard.rewards_available + 1
+                : previousCard.rewards_available,
               last_visit_at: new Date().toISOString(),
             }
           : action === "stamp_remove"
@@ -454,41 +531,57 @@ export function CashierDashboard() {
           ...(idempotencyKey ? { idempotencyKey } : {}),
         }),
       });
-      const result = (await response.json().catch(() => ({}))) as { card?: LoyaltyCard; error?: string };
+      const result = (await response.json().catch(() => ({}))) as {
+        card?: LoyaltyCard;
+        error?: string;
+      };
 
       if (result.card) {
         const authoritativeCard = result.card;
-        setSelectedCard((current) => (current?.id === authoritativeCard.id ? authoritativeCard : current));
+        setSelectedCard((current) =>
+          current?.id === authoritativeCard.id ? authoritativeCard : current,
+        );
         setResults((current) => replaceCardInList(current, authoritativeCard));
       }
 
       if (!response.ok) {
         if (action !== "delete" && !result.card) {
-          setSelectedCard((current) => (current?.id === previousCard.id ? previousCard : current));
+          setSelectedCard((current) =>
+            current?.id === previousCard.id ? previousCard : current,
+          );
           setResults((current) => replaceCardInList(current, previousCard));
         }
         if (response.status === 409 && result.error === fr.cashier.duplicateWarning) {
           setShowDuplicateWarning(true);
         }
-        setStatus(result.error ?? fr.cashier.actionError);
+        setStatus(result.error ?? fr.cashier.actionError, "danger");
         return;
       }
 
       if (action === "delete") {
         setResults((current) => current.filter((card) => card.id !== previousCard.id));
         setSelectedCard((current) => (current?.id === previousCard.id ? null : current));
-        setStatus("");
+        setStatus(fr.admin.customerDeleted, "success");
       } else if (!result.card) {
         setSelectedCard((current) => (current?.id === previousCard.id ? previousCard : current));
         setResults((current) => replaceCardInList(current, previousCard));
-        setStatus(fr.cashier.actionError);
+        setStatus(fr.cashier.actionError, "danger");
+      } else {
+        triggerHaptic(action === "reward_redeem" ? [40, 60, 40] : 40);
+        const toastMessage =
+          action === "stamp_add"
+            ? fr.cashier.stamp
+            : action === "stamp_remove"
+              ? fr.cashier.undo
+              : fr.cashier.reward;
+        setStatus(toastMessage, "success");
       }
     } catch {
       if (action !== "delete") {
         setSelectedCard((current) => (current?.id === previousCard.id ? previousCard : current));
         setResults((current) => replaceCardInList(current, previousCard));
       }
-      setStatus(fr.cashier.actionError);
+      setStatus(fr.cashier.actionError, "danger");
     } finally {
       setPendingAction(null);
     }
@@ -498,201 +591,405 @@ export function CashierDashboard() {
     resetDashboardState();
     setPassword("");
     const { error } = await supabase.auth.signOut();
-    if (error) setStatus(fr.cashier.authError);
+    if (error) setStatus(fr.cashier.authError, "danger");
   }
 
   if (isLoading) {
-    return <p className="text-sm text-slate-600">{fr.cashier.cardLoading}</p>;
+    return (
+      <AppShell area="cashier" subtitle={fr.brand.legalName} title={fr.cashier.title}>
+        <div className="space-y-4">
+          <SkeletonCard lines={2} />
+          <SkeletonCard lines={3} />
+        </div>
+      </AppShell>
+    );
   }
 
   if (!sessionToken) {
     return (
-      <form className="card-surface mx-auto max-w-md space-y-5" onSubmit={handleSignIn}>
-        <div>
-          <h2 className="text-xl font-semibold">{fr.cashier.signInTitle}</h2>
-          <label className="field-label mt-5">
-            {fr.cashier.email}
-            <input
-              autoComplete="email"
-              className="field-input"
-              onChange={(event) => setEmail(event.target.value)}
-              required
-              type="email"
-              value={email}
-            />
-          </label>
-          <label className="field-label mt-4">
-            {fr.cashier.password}
-            <input
-              autoComplete="current-password"
-              className="field-input"
-              onChange={(event) => setPassword(event.target.value)}
-              required
-              type="password"
-              value={password}
-            />
-          </label>
-        </div>
-        {status ? <p role="status" className="text-sm text-red-600">{status}</p> : null}
-        <button className="button-primary w-full" disabled={isSigningIn} type="submit">
-          {isSigningIn ? fr.cashier.signingIn : fr.cashier.signInPassword}
-        </button>
-      </form>
+      <AppShell area="cashier" subtitle={fr.brand.legalName} title={fr.cashier.title}>
+        <StaffAuthCard
+          nextPath="/pro"
+          onSignedIn={(token) => setSessionToken(token)}
+          subtitle={fr.cashier.subtitle}
+        />
+      </AppShell>
     );
   }
 
+  const stampTarget = activeMerchant?.stamp_target ?? 10;
+  const currentStamps = selectedCard?.stamps_count ?? 0;
+  const progressPercent = Math.min(100, Math.round((currentStamps / Math.max(stampTarget, 1)) * 100));
   const stampsLabel = activeMerchant
-    ? `${selectedCard?.stamps_count ?? 0} / ${activeMerchant.stamp_target} ${fr.cashier.stamps}`
-    : `${selectedCard?.stamps_count ?? 0} ${fr.cashier.stamps}`;
+    ? fr.common.passcodeStampProgress
+        .replace("{current}", String(currentStamps))
+        .replace("{target}", String(stampTarget))
+    : `${currentStamps} ${fr.cashier.stamps}`;
   const isRewardReady = (selectedCard?.rewards_available ?? 0) > 0;
+  const activeVisit = formatLastVisit(selectedCard?.last_visit_at ?? null);
 
   return (
-    <div className="relative space-y-6">
-      <div className="flex items-center justify-between gap-4">
-        <p className="text-sm text-slate-600">{fr.cashier.subtitle}</p>
-        <button className="button-secondary" disabled={isActionPending} onClick={handleSignOut} type="button">
-          {fr.cashier.signOut}
-        </button>
-      </div>
-
-      <section className="card-surface space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-lg font-semibold">{fr.cashier.scannerTitle}</h2>
-            <p className="mt-1 text-xs text-slate-500">
-              {hidActive ? fr.cashier.hidDetected : fr.cashier.hidReady}
-            </p>
-          </div>
-          <button
-            className="button-secondary"
-            disabled={isActionPending}
-            onClick={() => setScannerOpen((open) => !open)}
-            type="button"
-          >
-            {scannerOpen ? fr.cashier.scannerStop : fr.cashier.scannerStart}
-          </button>
-        </div>
-        {scannerOpen ? (
-          <QrScannerLoader onError={handleScannerError} onScan={handleScan} />
-        ) : null}
-      </section>
-
-      <section className="card-surface space-y-4">
-        <h2 className="text-lg font-semibold">{fr.cashier.searchTitle}</h2>
-        <form className="flex flex-col gap-3 sm:flex-row" onSubmit={handleSearch}>
-          <input
-            className="field-input flex-1"
-            onChange={(event) => handleSearchChange(event.target.value)}
-            placeholder={fr.cashier.searchPlaceholder}
-            value={searchText}
+    <AppShell
+      area="cashier"
+      disableSignOut={isActionPending}
+      onSignOut={handleSignOut}
+      subtitle={fr.cashier.subtitle}
+      title={fr.cashier.title}
+    >
+      <div className="space-y-5 pb-20 md:pb-0">
+        {toast ? (
+          <InlineToast
+            message={toast.message}
+            onDismiss={() => setToast(null)}
+            tone={toast.tone}
           />
-          <button className="button-primary" disabled={isActionPending} type="submit">
-            {isSearching ? fr.cashier.searching : fr.cashier.search}
-          </button>
-        </form>
-        {results.length ? (
-          <ul className="divide-y divide-slate-100">
-            {results.map((card) => (
-              <li key={card.id} className="flex items-center justify-between gap-4 py-3">
-                <div className="min-w-0">
-                  <span className="block truncate font-medium">{getCardDisplayName(card)}</span>
-                  <span className="block text-xs text-slate-500">
-                    {fr.cashier.lastVisit} :{" "}
-                    {card.last_visit_at
-                      ? new Date(card.last_visit_at).toLocaleString("fr-FR")
-                      : fr.cashier.neverVisited}
-                  </span>
-                </div>
-                <button
-                  className="button-secondary shrink-0"
-                  disabled={isActionPending}
-                  onClick={() => selectCard(card)}
-                  type="button"
-                >
-                  {fr.cashier.stamps}: {card.stamps_count}
-                </button>
-              </li>
-            ))}
-          </ul>
-        ) : hasSearched && searchText.trim() && !isSearching && !status ? (
-          <p className="text-sm text-slate-500">{fr.cashier.noResults}</p>
         ) : null}
-      </section>
 
-      {selectedCard ? (
-        <section className="card-surface space-y-5">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div>
-              <h2 className="text-xl font-semibold">{getCardDisplayName(selectedCard)}</h2>
-              <p className="mt-2 text-sm text-slate-600">
-                {fr.cashier.lastVisit}:{" "}
-                {selectedCard.last_visit_at
-                  ? new Date(selectedCard.last_visit_at).toLocaleString("fr-FR")
-                  : fr.cashier.neverVisited}
-              </p>
-              {selectedCard.rewards_redeemed > 0 ? (
-                <p className="mt-1 text-sm text-slate-500">
-                  {fr.cashier.rewardsClaimed}: {selectedCard.rewards_redeemed}
+        {/* Universal Scanner Bar */}
+        <section className="card-surface space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-3">
+              <span
+                className={`flex size-10 shrink-0 items-center justify-center rounded-2xl transition ${
+                  hidActive
+                    ? "bg-emerald-500/20 text-emerald-600 dark:text-emerald-300"
+                    : "bg-blue-500/12 text-blue-700 dark:text-blue-300"
+                }`}
+              >
+                <ScanBarcode aria-hidden="true" size={20} />
+              </span>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-base font-semibold text-[var(--text)]">
+                    {fr.cashier.scannerTitle}
+                  </h2>
+                  <StatusPill tone={hidActive ? "success" : "info"}>
+                    <span
+                      className={`mr-1.5 inline-block size-2 rounded-full ${
+                        hidActive ? "animate-ping bg-emerald-500" : "bg-blue-500"
+                      }`}
+                    />
+                    {hidActive ? "Scan HID…" : "USB / BT"}
+                  </StatusPill>
+                </div>
+                <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                  {hidActive ? fr.cashier.hidDetected : fr.cashier.hidReady}
                 </p>
-              ) : null}
+              </div>
             </div>
-            <div className="flex flex-col items-end gap-2">
-              <p className="text-lg font-semibold text-blue-700">{stampsLabel}</p>
-              {isActionPending ? (
-                <span
-                  aria-live="polite"
-                  className="inline-flex items-center gap-2 rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-700"
-                >
-                  <span className="size-3.5 animate-spin rounded-full border-2 border-slate-300 border-t-blue-700" />
-                  {pendingAction === "delete" ? fr.cashier.deleting : fr.cashier.processing}
-                </span>
-              ) : null}
-            </div>
+            <button
+              className={scannerOpen ? "button-primary" : "button-secondary"}
+              disabled={isActionPending}
+              onClick={() => setScannerOpen((open) => !open)}
+              type="button"
+            >
+              {scannerOpen ? (
+                <>
+                  <CameraOff aria-hidden="true" size={16} />
+                  {fr.cashier.scannerStop}
+                </>
+              ) : (
+                <>
+                  <Camera aria-hidden="true" size={16} />
+                  {fr.cashier.scannerStart}
+                </>
+              )}
+            </button>
           </div>
-          {showDuplicateWarning ? (
-            <p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
-              {fr.cashier.duplicateWarning}
-            </p>
+          {scannerOpen ? (
+            <div className="overflow-hidden rounded-2xl border border-[var(--border)] bg-black/5 p-2 dark:bg-black/30">
+              <QrScannerLoader onError={handleScannerError} onScan={handleScan} />
+            </div>
           ) : null}
-          <div className="flex flex-wrap gap-3">
-            <button
-              className="button-primary disabled:opacity-50"
-              disabled={isActionPending}
-              onClick={() => void handleAction("stamp_add")}
-              type="button"
-            >
-              {fr.cashier.stamp}
-            </button>
-            <button
-              className="button-secondary disabled:opacity-50"
-              disabled={isActionPending || selectedCard.stamps_count <= 0}
-              onClick={() => void handleAction("stamp_remove")}
-              type="button"
-            >
-              {fr.cashier.undo}
-            </button>
-            <button
-              className="button-secondary disabled:opacity-50"
-              disabled={isActionPending || !isRewardReady}
-              onClick={() => void handleAction("reward_redeem")}
-              type="button"
-            >
-              {fr.cashier.reward}
-            </button>
-            <button
-              className="button-danger disabled:opacity-50"
-              disabled={isActionPending}
-              onClick={() => void handleAction("delete")}
-              type="button"
-            >
-              {fr.cashier.delete}
-            </button>
-          </div>
         </section>
-      ) : (
-        <p className="text-sm text-slate-600">{fr.cashier.selectCard}</p>
-      )}
-      {status ? <p role="status" className="text-sm text-slate-700">{status}</p> : null}
-    </div>
+
+        {/* Search Section */}
+        <section className="card-surface space-y-4">
+          <h2 className="text-base font-semibold text-[var(--text)]">{fr.cashier.searchTitle}</h2>
+          <form className="flex flex-col gap-2.5 sm:flex-row" onSubmit={handleSearch}>
+            <div className="relative flex-1">
+              <Search
+                aria-hidden="true"
+                className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)]"
+                size={16}
+              />
+              <input
+                className="field-input w-full pl-10"
+                onChange={(event) => handleSearchChange(event.target.value)}
+                placeholder={fr.cashier.searchPlaceholder}
+                type="search"
+                value={searchText}
+              />
+            </div>
+            <button className="button-primary shrink-0" disabled={isActionPending} type="submit">
+              {isSearching ? fr.cashier.searching : fr.cashier.search}
+            </button>
+          </form>
+
+          {results.length ? (
+            <ul className="grid gap-2.5 sm:grid-cols-2">
+              {results.map((card) => {
+                const isSelected = selectedCard?.id === card.id;
+                const visit = formatLastVisit(card.last_visit_at);
+                const merchant = merchantsById[card.merchant_id];
+                const target = merchant?.stamp_target ?? 10;
+                return (
+                  <li key={card.id}>
+                    <button
+                      className={`flex w-full items-center justify-between gap-3 rounded-2xl border p-3.5 text-left transition ${
+                        isSelected
+                          ? "border-blue-500 bg-blue-500/8 ring-2 ring-blue-500/20"
+                          : "border-[var(--border)] bg-[var(--surface-elevated)] hover:border-blue-400/60"
+                      }`}
+                      disabled={isActionPending}
+                      onClick={() => selectCard(card)}
+                      type="button"
+                    >
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex items-center gap-2">
+                          <span className="truncate text-sm font-semibold text-[var(--text)]">
+                            {getCardDisplayName(card)}
+                          </span>
+                          {card.rewards_available > 0 ? (
+                            <StatusPill tone="success">
+                              <Gift aria-hidden="true" className="mr-1" size={11} />
+                              {card.rewards_available}
+                            </StatusPill>
+                          ) : null}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--text-muted)]">
+                          <Clock aria-hidden="true" className="shrink-0" size={12} />
+                          {visit ? (
+                            <>
+                              <span className="font-semibold text-[var(--text)]">
+                                {visit.relative}
+                              </span>
+                              <span className="tabular-nums opacity-80">({visit.exact})</span>
+                            </>
+                          ) : (
+                            <span>{fr.cashier.neverVisited}</span>
+                          )}
+                        </div>
+                      </div>
+                      <span className="tabular-nums shrink-0 rounded-xl bg-[var(--surface-muted)] px-2.5 py-1.5 text-xs font-bold text-blue-700 dark:text-blue-300">
+                        {card.stamps_count}/{target}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : hasSearched && searchText.trim() && !isSearching && !toast ? (
+            <EmptyState title={fr.cashier.noResults} />
+          ) : null}
+        </section>
+
+        {/* Active Card Panel */}
+        {selectedCard ? (
+          <section className="card-surface space-y-5">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div className="min-w-0 space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-xl font-bold text-[var(--text)]">
+                    {getCardDisplayName(selectedCard)}
+                  </h2>
+                  {activeMerchant ? (
+                    <StatusPill tone="neutral">{activeMerchant.name}</StatusPill>
+                  ) : null}
+                </div>
+                <p className="flex flex-wrap items-center gap-1.5 text-sm text-[var(--text-muted)]">
+                  <Clock aria-hidden="true" size={14} />
+                  <span>{fr.cashier.lastVisit} :</span>
+                  {activeVisit ? (
+                    <>
+                      <strong className="text-[var(--text)]">{activeVisit.relative}</strong>
+                      <span className="tabular-nums text-xs">({activeVisit.exact})</span>
+                    </>
+                  ) : (
+                    <span>{fr.cashier.neverVisited}</span>
+                  )}
+                </p>
+                {selectedCard.rewards_redeemed > 0 ? (
+                  <p className="text-xs text-[var(--text-muted)]">
+                    {fr.cashier.rewardsClaimed} :{" "}
+                    <span className="tabular-nums font-semibold text-[var(--text)]">
+                      {selectedCard.rewards_redeemed}
+                    </span>
+                  </p>
+                ) : null}
+              </div>
+
+              <div className="flex flex-col items-end gap-2">
+                <span className="tabular-nums text-lg font-bold text-blue-700 dark:text-blue-300">
+                  {stampsLabel}
+                </span>
+                {isRewardReady ? (
+                  <StatusPill tone="success">
+                    <CheckCircle2 aria-hidden="true" className="mr-1" size={12} />
+                    {fr.common.rewardReadyCount.replace(
+                      "{count}",
+                      String(selectedCard.rewards_available),
+                    )}
+                  </StatusPill>
+                ) : null}
+                {isActionPending ? (
+                  <span
+                    aria-live="polite"
+                    className="inline-flex items-center gap-2 rounded-full bg-[var(--surface-muted)] px-3 py-1 text-xs font-medium text-[var(--text)]"
+                  >
+                    <span className="size-3.5 animate-spin rounded-full border-2 border-slate-300 border-t-blue-600" />
+                    {pendingAction === "delete" ? fr.cashier.deleting : fr.cashier.processing}
+                  </span>
+                ) : null}
+              </div>
+            </div>
+
+            {/* Live stamp progress indicator */}
+            <div className="space-y-2 rounded-2xl bg-[var(--surface-muted)] p-4">
+              <div className="h-2.5 w-full overflow-hidden rounded-full bg-[var(--border)]">
+                <div
+                  className="h-full rounded-full bg-blue-600 transition-all duration-300"
+                  style={{
+                    width: `${progressPercent}%`,
+                    backgroundColor: activeMerchant?.primary_color || undefined,
+                  }}
+                />
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {Array.from({ length: Math.min(stampTarget, 20) }).map((_, index) => {
+                  const filled = index < currentStamps;
+                  return (
+                    <span
+                      key={index}
+                      aria-hidden="true"
+                      className={`size-3 rounded-full transition-transform duration-200 ${
+                        filled
+                          ? "scale-105 bg-blue-600 dark:bg-blue-400"
+                          : "border border-[var(--border)] bg-[var(--surface)]"
+                      }`}
+                      style={
+                        filled && activeMerchant?.primary_color
+                          ? { backgroundColor: activeMerchant.primary_color }
+                          : undefined
+                      }
+                    />
+                  );
+                })}
+              </div>
+            </div>
+
+            {showDuplicateWarning ? (
+              <InlineToast
+                message={fr.cashier.duplicateWarning}
+                onDismiss={() => setShowDuplicateWarning(false)}
+                tone="warning"
+              />
+            ) : null}
+
+            {confirmDeleteOpen ? (
+              <ConfirmBar
+                busy={pendingAction === "delete"}
+                confirmLabel={fr.cashier.delete}
+                danger
+                message={fr.cashier.deleteConfirm}
+                onCancel={() => setConfirmDeleteOpen(false)}
+                onConfirm={() => void handleAction("delete")}
+              />
+            ) : null}
+
+            {/* Primary desktop & inline actions */}
+            <div className="hidden flex-wrap gap-3 md:flex">
+              <button
+                className="button-primary min-h-12 flex-1"
+                disabled={isActionPending}
+                onClick={() => void handleAction("stamp_add")}
+                type="button"
+              >
+                <Plus aria-hidden="true" size={18} />
+                {fr.cashier.stamp}
+              </button>
+              <button
+                className="button-secondary min-h-12"
+                disabled={isActionPending || selectedCard.stamps_count <= 0}
+                onClick={() => void handleAction("stamp_remove")}
+                type="button"
+              >
+                <Minus aria-hidden="true" size={16} />
+                {fr.cashier.undo}
+              </button>
+              <button
+                className={`min-h-12 ${isRewardReady ? "button-primary" : "button-secondary"}`}
+                disabled={isActionPending || !isRewardReady}
+                onClick={() => void handleAction("reward_redeem")}
+                type="button"
+              >
+                <Gift aria-hidden="true" size={16} />
+                {fr.cashier.reward}
+              </button>
+              <button
+                className="button-danger min-h-12"
+                disabled={isActionPending}
+                onClick={() => void handleAction("delete")}
+                type="button"
+              >
+                <Trash2 aria-hidden="true" size={16} />
+                {fr.cashier.delete}
+              </button>
+            </div>
+
+            {/* Secondary delete control on mobile (kept away from thumb primary buttons) */}
+            <div className="flex justify-end md:hidden">
+              <button
+                className="button-danger min-h-10 px-3 text-xs"
+                disabled={isActionPending}
+                onClick={() => void handleAction("delete")}
+                type="button"
+              >
+                <Trash2 aria-hidden="true" size={14} />
+                {fr.cashier.delete}
+              </button>
+            </div>
+          </section>
+        ) : (
+          <EmptyState title={fr.cashier.selectCard} />
+        )}
+
+        {/* Thumb-friendly sticky mobile action bar */}
+        {selectedCard ? (
+          <div className="no-print fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-20 border-t border-[var(--border)] bg-[var(--surface)]/95 px-4 py-2.5 backdrop-blur-md md:hidden">
+            <div className="mx-auto flex max-w-md items-center gap-2">
+              <button
+                aria-label={fr.cashier.undo}
+                className="button-secondary min-h-12 shrink-0 px-3.5"
+                disabled={isActionPending || selectedCard.stamps_count <= 0}
+                onClick={() => void handleAction("stamp_remove")}
+                type="button"
+              >
+                <Minus aria-hidden="true" size={18} />
+              </button>
+              <button
+                className="button-primary min-h-12 flex-1 text-base"
+                disabled={isActionPending}
+                onClick={() => void handleAction("stamp_add")}
+                type="button"
+              >
+                <Plus aria-hidden="true" size={18} />
+                {fr.cashier.stamp}
+              </button>
+              <button
+                className={`min-h-12 shrink-0 px-3.5 ${
+                  isRewardReady ? "button-primary" : "button-secondary"
+                }`}
+                disabled={isActionPending || !isRewardReady}
+                onClick={() => void handleAction("reward_redeem")}
+                type="button"
+              >
+                <Gift aria-hidden="true" size={18} />
+              </button>
+            </div>
+          </div>
+        ) : null}
+      </div>
+    </AppShell>
   );
 }
