@@ -10,7 +10,7 @@ interface QrScannerLoaderProps {
 
 const QrScanner = dynamic(() => import("./QrScanner"), {
   ssr: false,
-  loading: () => <p className="text-sm text-slate-500">{fr.cashier.scannerLoading}</p>,
+  loading: () => <p className="text-sm text-[var(--text-muted)]">{fr.cashier.scannerLoading}</p>,
 });
 
 export function QrScannerLoader(props: QrScannerLoaderProps) {
