@@ -1,15 +1,19 @@
 import { NextResponse } from "next/server";
 import { fr } from "@/lib/i18n";
+import { noStoreJson, requirePlatformAdmin } from "@/lib/supabase/guards";
 import { createSaveUrl } from "@/lib/wallet/google";
 
-export async function GET() {
+export async function GET(request: Request) {
+  const guard = await requirePlatformAdmin(request);
+  if (!guard.ok) return guard.response;
+
   const issuerId = process.env.GOOGLE_WALLET_ISSUER_ID;
   const appUrl = process.env.NEXT_PUBLIC_APP_URL;
 
   if (!issuerId || !appUrl) {
-    return NextResponse.json(
+    return noStoreJson(
       { error: "Missing Google Wallet issuer or application URL configuration." },
-      { status: 503 },
+      503,
     );
   }
 
@@ -28,12 +32,14 @@ export async function GET() {
   };
 
   try {
-    return NextResponse.redirect(createSaveUrl(input));
+    const response = NextResponse.redirect(createSaveUrl(input));
+    response.headers.set("Cache-Control", "no-store");
+    return response;
   } catch (error) {
     console.error("Unable to create the Google Wallet test save URL.", error);
-    return NextResponse.json(
+    return noStoreJson(
       { error: "Unable to create a Google Wallet test card. Check the server configuration." },
-      { status: 503 },
+      503,
     );
   }
 }
