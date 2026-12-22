@@ -1,14 +1,16 @@
 import "server-only";
 
 import { createClient as createSupabaseClient, type SupabaseClient } from "@supabase/supabase-js";
+import { getPublicSupabaseConfig } from "@/lib/config/env";
+import type { Database } from "./database.types";
 
-let cachedAdminClient: { key: string; client: SupabaseClient } | null = null;
+let cachedAdminClient: { key: string; client: SupabaseClient<Database> } | null = null;
 
-export function createAdminClient(): SupabaseClient {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+export function createAdminClient(): SupabaseClient<Database> {
+  const { url } = getPublicSupabaseConfig();
+  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
 
-  if (!url || !serviceRoleKey) {
+  if (!serviceRoleKey) {
     throw new Error("Missing server-side Supabase service role configuration.");
   }
 
@@ -17,10 +19,11 @@ export function createAdminClient(): SupabaseClient {
     return cachedAdminClient.client;
   }
 
-  const client = createSupabaseClient(url, serviceRoleKey, {
+  const client = createSupabaseClient<Database>(url, serviceRoleKey, {
     auth: {
       autoRefreshToken: false,
       persistSession: false,
+      detectSessionInUrl: false,
     },
   });
   cachedAdminClient = { key: cacheKey, client };

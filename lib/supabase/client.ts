@@ -2,19 +2,15 @@
 
 import { createBrowserClient } from "@supabase/ssr";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { getPublicSupabaseConfig } from "@/lib/config/env";
+import type { Database } from "./database.types";
 
-let client: SupabaseClient | undefined;
+let client: SupabaseClient<Database> | undefined;
 
-export function createClient(): SupabaseClient {
+export function createClient(): SupabaseClient<Database> {
   if (!client) {
-    const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-
-    if (!url || !anonKey) {
-      throw new Error("Missing public Supabase configuration.");
-    }
-
-    client = createBrowserClient(url, anonKey);
+    const { url, anonKey } = getPublicSupabaseConfig();
+    client = createBrowserClient<Database>(url, anonKey);
   }
 
   return client;

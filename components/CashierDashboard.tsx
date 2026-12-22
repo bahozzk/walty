@@ -8,41 +8,35 @@ import { QrScannerLoader } from "./QrScannerLoader";
 interface LoyaltyCard {
   id: string;
   merchant_id: string;
-  first_name: string;
-  last_name: string;
-  postal_code: string;
-  qr_token: string;
-  current_stamps: number;
-  total_rewards_claimed: number;
-  last_stamped_at: string | null;
+  token: string;
+  stamps_count: number;
+  rewards_available: number;
+  rewards_redeemed: number;
+  last_visit_at: string | null;
+  status: string;
+  customer_display_name: string | null;
 }
 
 interface MerchantSummary {
   id: string;
-  business_name: string;
-  stamps_required: number;
-  reward_label: string;
+  slug: string;
+  name: string;
+  primary_color: string;
+  stamp_target: number;
+  reward_title: string;
 }
 
-type CashierAction = "stamp" | "undo" | "reward_claim" | "delete";
+type CashierAction = "stamp_add" | "stamp_remove" | "reward_redeem" | "delete";
 
-const cardColumns =
-  "id, merchant_id, first_name, last_name, postal_code, qr_token, current_stamps, total_rewards_claimed, last_stamped_at";
-const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const tokenRegex = /^[a-z0-9_-]{8,128}$/i;
 const searchDebounceMs = 250;
-
-function escapePostgrestIlikePrefix(value: string): string {
-  const escaped = value
-    .replaceAll("*", "")
-    .replaceAll("\\", "\\\\")
-    .replaceAll("%", "\\%")
-    .replaceAll("_", "\\_")
-    .replaceAll('"', '\\"');
-  return `"${escaped}%"`;
-}
 
 function replaceCardInList(cards: LoyaltyCard[], updated: LoyaltyCard): LoyaltyCard[] {
   return cards.map((card) => (card.id === updated.id ? updated : card));
+}
+
+function getCardDisplayName(card: LoyaltyCard): string {
+  return card.customer_display_name?.trim() || card.token.slice(0, 12);
 }
 
 export function CashierDashboard() {
@@ -85,6 +79,50 @@ export function CashierDashboard() {
     setScannerOpen(false);
   }, []);
 
+  const fetchMerchantCards = useCallback(
+    async (params: { q?: string; token?: string }) => {
+      const searchParams = new URLSearchParams();
+      if (params.q) searchParams.set("q", params.q);
+      if (params.token) searchParams.set("token", params.token);
+
+      const queryString = searchParams.toString();
+      const response = await fetch(`/api/merchant/cards${queryString ? `?${queryString}` : ""}`, {
+        headers: {
+          Authorization: `Bearer ${sessionToken}`,
+        },
+        cache: "no-store",
+      });
+
+      const payload = (await response.json().catch(() => ({}))) as {
+        merchants?: MerchantSummary[];
+        cards?: LoyaltyCard[];
+        error?: string;
+      };
+
+      if (!response.ok) {
+        return { error: payload.error ?? fr.cashier.searchError, merchants: [], cards: [] };
+      }
+
+      return {
+        error: null,
+        merchants: payload.merchants ?? [],
+        cards: payload.cards ?? [],
+      };
+    },
+    [sessionToken],
+  );
+
+  const mergeMerchants = useCallback((merchants: MerchantSummary[]) => {
+    if (merchants.length === 0) return;
+    setMerchantsById((current) => {
+      const next = { ...current };
+      for (const merchant of merchants) {
+        next[merchant.id] = merchant;
+      }
+      return next;
+    });
+  }, []);
+
   useEffect(() => {
     let active = true;
     void supabase.auth.getSession().then(({ data, error }) => {
@@ -114,22 +152,15 @@ export function CashierDashboard() {
     if (!sessionToken) return;
 
     let active = true;
-    void supabase
-      .from("merchants")
-      .select("id, business_name, stamps_required, reward_label")
-      .then(({ data }) => {
-        if (!active || !data) return;
-        const map: Record<string, MerchantSummary> = {};
-        for (const merchant of data as MerchantSummary[]) {
-          map[merchant.id] = merchant;
-        }
-        setMerchantsById(map);
-      });
+    void fetchMerchantCards({}).then(({ merchants }) => {
+      if (!active || merchants.length === 0) return;
+      mergeMerchants(merchants);
+    });
 
     return () => {
       active = false;
     };
-  }, [sessionToken, supabase]);
+  }, [fetchMerchantCards, mergeMerchants, sessionToken]);
 
   useEffect(() => {
     return () => {
@@ -137,61 +168,60 @@ export function CashierDashboard() {
     };
   }, []);
 
-  const searchCards = useCallback(async (term: string) => {
-    const normalized = term.trim();
-    const cleanedTerm = normalized.replaceAll("*", "").trim();
-    const requestSeq = ++searchSeqRef.current;
+  const searchCards = useCallback(
+    async (term: string) => {
+      const cleanedTerm = term.trim().slice(0, 80);
+      const requestSeq = ++searchSeqRef.current;
 
-    if (!cleanedTerm) {
-      setResults([]);
-      setHasSearched(false);
+      if (!cleanedTerm || !sessionToken) {
+        setResults([]);
+        setHasSearched(false);
+        setIsSearching(false);
+        return;
+      }
+
+      setIsSearching(true);
+      const { merchants, cards, error } = await fetchMerchantCards({ q: cleanedTerm });
+
+      if (requestSeq !== searchSeqRef.current) return;
+
       setIsSearching(false);
-      return;
-    }
+      setHasSearched(true);
 
-    setIsSearching(true);
-    const pattern = escapePostgrestIlikePrefix(cleanedTerm);
-    const { data, error } = /^\d{5}$/.test(cleanedTerm)
-      ? await supabase.from("loyalty_cards").select(cardColumns).eq("postal_code", cleanedTerm).limit(20)
-      : await supabase
-          .from("loyalty_cards")
-          .select(cardColumns)
-          .or(`first_name.ilike.${pattern},last_name.ilike.${pattern}`)
-          .limit(20);
+      if (error) {
+        setResults([]);
+        setStatus(error);
+        return;
+      }
 
-    if (requestSeq !== searchSeqRef.current) return;
+      mergeMerchants(merchants);
+      setStatus("");
+      setResults(cards);
+    },
+    [fetchMerchantCards, mergeMerchants, sessionToken],
+  );
 
-    setIsSearching(false);
-    setHasSearched(true);
+  const handleSearchChange = useCallback(
+    (value: string) => {
+      setSearchText(value);
+      if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
 
-    if (error) {
-      setResults([]);
-      setStatus(fr.cashier.searchError);
-      return;
-    }
+      const normalized = value.trim();
+      if (!normalized) {
+        searchSeqRef.current += 1;
+        setResults([]);
+        setHasSearched(false);
+        setIsSearching(false);
+        return;
+      }
 
-    setStatus("");
-    setResults((data ?? []) as LoyaltyCard[]);
-  }, [supabase]);
-
-  const handleSearchChange = useCallback((value: string) => {
-    setSearchText(value);
-    if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
-
-    const normalized = value.trim();
-    if (!normalized) {
-      searchSeqRef.current += 1;
-      setResults([]);
       setHasSearched(false);
-      setIsSearching(false);
-      return;
-    }
-
-    setHasSearched(false);
-    searchTimerRef.current = setTimeout(() => {
-      void searchCards(normalized);
-    }, searchDebounceMs);
-  }, [searchCards]);
+      searchTimerRef.current = setTimeout(() => {
+        void searchCards(normalized);
+      }, searchDebounceMs);
+    },
+    [searchCards],
+  );
 
   async function handleSignIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -223,51 +253,51 @@ export function CashierDashboard() {
     setStatus("");
   }, []);
 
-  const handleScan = useCallback((value: string) => {
-    if (scanInFlightRef.current || isActionPending) return;
-    const scanned = value.trim();
-    let token = scanned;
-    try {
-      const scannedUrl = new URL(scanned);
-      const pathMatch = scannedUrl.pathname.match(/\/card\/([0-9a-f-]{36})\/?$/i);
-      if (pathMatch) token = pathMatch[1];
-    } catch {
-      token = scanned;
-    }
-    if (!uuidRegex.test(token)) {
-      setStatus(fr.cashier.noResults);
-      return;
-    }
-
-    if (searchTimerRef.current) {
-      clearTimeout(searchTimerRef.current);
-      searchTimerRef.current = null;
-    }
-    searchSeqRef.current += 1;
-
-    scanInFlightRef.current = true;
-    void (async () => {
+  const handleScan = useCallback(
+    (value: string) => {
+      if (scanInFlightRef.current || isActionPending || !sessionToken) return;
+      const scanned = value.trim();
+      let token = scanned;
       try {
-        const { data, error } = await supabase
-          .from("loyalty_cards")
-          .select(cardColumns)
-          .eq("qr_token", token)
-          .maybeSingle();
-
-        if (error || !data) {
-          setStatus(fr.cashier.noResults);
-          return;
-        }
-        const card = data as LoyaltyCard;
-        selectCard(card);
-        setResults([card]);
-        setHasSearched(true);
-        setScannerOpen(false);
-      } finally {
-        scanInFlightRef.current = false;
+        const scannedUrl = new URL(scanned);
+        const pathMatch = scannedUrl.pathname.match(/\/card\/([a-z0-9_-]{8,128})\/?$/i);
+        if (pathMatch) token = pathMatch[1];
+      } catch {
+        token = scanned;
       }
-    })();
-  }, [isActionPending, selectCard, supabase]);
+      if (!tokenRegex.test(token)) {
+        setStatus(fr.cashier.noResults);
+        return;
+      }
+
+      if (searchTimerRef.current) {
+        clearTimeout(searchTimerRef.current);
+        searchTimerRef.current = null;
+      }
+      searchSeqRef.current += 1;
+
+      scanInFlightRef.current = true;
+      void (async () => {
+        try {
+          const { merchants, cards, error } = await fetchMerchantCards({ token });
+
+          if (error || cards.length === 0) {
+            setStatus(error ?? fr.cashier.noResults);
+            return;
+          }
+          mergeMerchants(merchants);
+          const card = cards[0];
+          selectCard(card);
+          setResults([card]);
+          setHasSearched(true);
+          setScannerOpen(false);
+        } finally {
+          scanInFlightRef.current = false;
+        }
+      })();
+    },
+    [fetchMerchantCards, isActionPending, mergeMerchants, selectCard, sessionToken],
+  );
 
   const handleScannerError = useCallback((message: string) => {
     setStatus(message);
@@ -277,52 +307,58 @@ export function CashierDashboard() {
     if (!selectedCard || !sessionToken || isActionPending) return;
     if (action === "delete" && !window.confirm(fr.cashier.deleteConfirm)) return;
 
-    if (action === "stamp") {
-      if (activeMerchant && selectedCard.current_stamps >= activeMerchant.stamps_required) {
-        setStatus(fr.cashier.rewardRequired);
+    if (action === "stamp_add" && selectedCard.last_visit_at) {
+      const msSinceLastVisit = Date.now() - new Date(selectedCard.last_visit_at).getTime();
+      if (msSinceLastVisit < 60_000) {
+        setShowDuplicateWarning(true);
         return;
-      }
-      if (selectedCard.last_stamped_at) {
-        const msSinceLastStamp = Date.now() - new Date(selectedCard.last_stamped_at).getTime();
-        if (msSinceLastStamp < 60_000) {
-          setShowDuplicateWarning(true);
-          return;
-        }
       }
     }
 
-    if (action === "undo" && selectedCard.current_stamps <= 0) {
+    if (action === "stamp_remove" && selectedCard.stamps_count <= 0) {
       setStatus(fr.cashier.noStampToUndo);
       return;
     }
 
-    if (action === "reward_claim" && activeMerchant && selectedCard.current_stamps < activeMerchant.stamps_required) {
+    if (action === "reward_redeem" && selectedCard.rewards_available <= 0) {
       setStatus(fr.cashier.rewardNotReady);
       return;
     }
 
     const previousCard = selectedCard;
+    const idempotencyKey = action === "delete" ? undefined : crypto.randomUUID();
     setShowDuplicateWarning(false);
     setStatus("");
     setPendingAction(action);
 
     if (action !== "delete") {
+      const nextStamps =
+        action === "stamp_add"
+          ? previousCard.stamps_count + 1
+          : action === "stamp_remove"
+            ? Math.max(previousCard.stamps_count - 1, 0)
+            : previousCard.stamps_count;
+      const rolledReward =
+        action === "stamp_add" && activeMerchant && nextStamps >= activeMerchant.stamp_target;
+
       const optimisticCard: LoyaltyCard =
-        action === "stamp"
+        action === "stamp_add"
           ? {
               ...previousCard,
-              current_stamps: previousCard.current_stamps + 1,
-              last_stamped_at: new Date().toISOString(),
+              stamps_count: rolledReward && activeMerchant ? nextStamps - activeMerchant.stamp_target : nextStamps,
+              rewards_available: rolledReward ? previousCard.rewards_available + 1 : previousCard.rewards_available,
+              last_visit_at: new Date().toISOString(),
             }
-          : action === "undo"
+          : action === "stamp_remove"
             ? {
                 ...previousCard,
-                current_stamps: Math.max(previousCard.current_stamps - 1, 0),
+                stamps_count: nextStamps,
               }
             : {
                 ...previousCard,
-                current_stamps: 0,
-                total_rewards_claimed: previousCard.total_rewards_claimed + 1,
+                rewards_available: Math.max(previousCard.rewards_available - 1, 0),
+                rewards_redeemed: previousCard.rewards_redeemed + 1,
+                last_visit_at: new Date().toISOString(),
               };
 
       setSelectedCard(optimisticCard);
@@ -336,7 +372,13 @@ export function CashierDashboard() {
           "Content-Type": "application/json",
           Authorization: `Bearer ${sessionToken}`,
         },
-        body: JSON.stringify({ cardId: previousCard.id, action }),
+        body: JSON.stringify({
+          cardId: previousCard.id,
+          action,
+          amount: 1,
+          source: "pos_scan",
+          ...(idempotencyKey ? { idempotencyKey } : {}),
+        }),
       });
       const result = (await response.json().catch(() => ({}))) as { card?: LoyaltyCard; error?: string };
 
@@ -426,9 +468,9 @@ export function CashierDashboard() {
   }
 
   const stampsLabel = activeMerchant
-    ? `${selectedCard?.current_stamps ?? 0} / ${activeMerchant.stamps_required} ${fr.cashier.stamps}`
-    : `${selectedCard?.current_stamps ?? 0} ${fr.cashier.stamps}`;
-  const isRewardReady = activeMerchant ? (selectedCard?.current_stamps ?? 0) >= activeMerchant.stamps_required : false;
+    ? `${selectedCard?.stamps_count ?? 0} / ${activeMerchant.stamp_target} ${fr.cashier.stamps}`
+    : `${selectedCard?.stamps_count ?? 0} ${fr.cashier.stamps}`;
+  const isRewardReady = (selectedCard?.rewards_available ?? 0) > 0;
 
   return (
     <div className="relative space-y-6">
@@ -473,14 +515,14 @@ export function CashierDashboard() {
           <ul className="divide-y divide-slate-100">
             {results.map((card) => (
               <li key={card.id} className="flex items-center justify-between gap-4 py-3">
-                <span className="font-medium">{card.first_name} {card.last_name} · {card.postal_code}</span>
+                <span className="font-medium">{getCardDisplayName(card)}</span>
                 <button
                   className="button-secondary"
                   disabled={isActionPending}
                   onClick={() => selectCard(card)}
                   type="button"
                 >
-                  {fr.cashier.stamps}: {card.current_stamps}
+                  {fr.cashier.stamps}: {card.stamps_count}
                 </button>
               </li>
             ))}
@@ -494,17 +536,16 @@ export function CashierDashboard() {
         <section className="card-surface space-y-5">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
-              <h2 className="text-xl font-semibold">{selectedCard.first_name} {selectedCard.last_name}</h2>
-              <p className="mt-1 text-sm text-slate-600">{selectedCard.postal_code}</p>
+              <h2 className="text-xl font-semibold">{getCardDisplayName(selectedCard)}</h2>
               <p className="mt-2 text-sm text-slate-600">
                 {fr.cashier.lastVisit}:{" "}
-                {selectedCard.last_stamped_at
-                  ? new Date(selectedCard.last_stamped_at).toLocaleString("fr-FR")
+                {selectedCard.last_visit_at
+                  ? new Date(selectedCard.last_visit_at).toLocaleString("fr-FR")
                   : fr.cashier.neverVisited}
               </p>
-              {selectedCard.total_rewards_claimed > 0 ? (
+              {selectedCard.rewards_redeemed > 0 ? (
                 <p className="mt-1 text-sm text-slate-500">
-                  {fr.cashier.rewardsClaimed}: {selectedCard.total_rewards_claimed}
+                  {fr.cashier.rewardsClaimed}: {selectedCard.rewards_redeemed}
                 </p>
               ) : null}
             </div>
@@ -529,24 +570,24 @@ export function CashierDashboard() {
           <div className="flex flex-wrap gap-3">
             <button
               className="button-primary disabled:opacity-50"
-              disabled={isActionPending || isRewardReady}
-              onClick={() => void handleAction("stamp")}
+              disabled={isActionPending}
+              onClick={() => void handleAction("stamp_add")}
               type="button"
             >
               {fr.cashier.stamp}
             </button>
             <button
               className="button-secondary disabled:opacity-50"
-              disabled={isActionPending || selectedCard.current_stamps <= 0}
-              onClick={() => void handleAction("undo")}
+              disabled={isActionPending || selectedCard.stamps_count <= 0}
+              onClick={() => void handleAction("stamp_remove")}
               type="button"
             >
               {fr.cashier.undo}
             </button>
             <button
               className="button-secondary disabled:opacity-50"
-              disabled={isActionPending || (activeMerchant ? !isRewardReady : false)}
-              onClick={() => void handleAction("reward_claim")}
+              disabled={isActionPending || !isRewardReady}
+              onClick={() => void handleAction("reward_redeem")}
               type="button"
             >
               {fr.cashier.reward}

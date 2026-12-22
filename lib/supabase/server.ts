@@ -1,17 +1,14 @@
 import { createServerClient } from "@supabase/ssr";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
+import { getPublicSupabaseConfig } from "@/lib/config/env";
+import type { Database } from "./database.types";
 
-export async function createClient() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-
-  if (!url || !anonKey) {
-    throw new Error("Missing public Supabase configuration.");
-  }
-
+export async function createClient(): Promise<SupabaseClient<Database>> {
+  const { url, anonKey } = getPublicSupabaseConfig();
   const cookieStore = await cookies();
 
-  return createServerClient(url, anonKey, {
+  return createServerClient<Database>(url, anonKey, {
     cookies: {
       getAll() {
         return cookieStore.getAll();
@@ -22,7 +19,7 @@ export async function createClient() {
             cookieStore.set(name, value, options);
           });
         } catch {
-          // Server Components cannot write cookies; middleware or Route Handlers can refresh them.
+          // Server Components cannot write cookies; proxy/middleware or Route Handlers can refresh them.
         }
       },
     },
