@@ -27,8 +27,7 @@ export function CustomerRegistrationForm({ slug }: CustomerRegistrationFormProps
     const payload = {
       slug,
       firstName: String(formData.get("firstName") ?? "").trim(),
-      lastName: String(formData.get("lastName") ?? "").trim(),
-      postalCode: String(formData.get("postalCode") ?? "").trim(),
+      lastName: String(formData.get("lastName") ?? "").trim() || undefined,
       walletPlatform,
     };
 
@@ -76,20 +75,6 @@ export function CustomerRegistrationForm({ slug }: CustomerRegistrationFormProps
           className="field-input"
           maxLength={80}
           name="lastName"
-          required
-        />
-      </label>
-      <label className="field-label">
-        {fr.registration.postalCode}
-        <input
-          autoComplete="postal-code"
-          className="field-input"
-          inputMode="numeric"
-          maxLength={5}
-          minLength={5}
-          name="postalCode"
-          pattern="[0-9]{5}"
-          required
         />
       </label>
       <p className="text-sm leading-6 text-slate-600">{fr.registration.privacy}</p>
