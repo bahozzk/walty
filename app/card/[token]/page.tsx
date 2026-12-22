@@ -8,6 +8,7 @@ import { fr } from "@/lib/i18n";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { WalletActionButton } from "@/components/WalletActionButton";
 import { CardAccountManager } from "@/components/CardAccountManager";
+import { getStampIconMeta } from "@/lib/constants/stamp-icons";
 
 interface LoyaltyCardPageProps {
   params: Promise<{ token: string }>;
@@ -85,22 +86,73 @@ async function LoyaltyCardContent({ params }: LoyaltyCardPageProps) {
   if (!tokenRegex.test(token)) notFound();
 
   const admin = createAdminClient();
-  const { data: card, error } = await admin
+  let merchantStampIcon: string | null = null;
+  let card: {
+    id: string;
+    token: string;
+    google_wallet_object_id: string | null;
+    stamps_count: number;
+    rewards_available: number;
+    rewards_redeemed: number;
+    customer_id: string | null;
+    merchants:
+      | {
+          slug: string;
+          name: string;
+          primary_color: string;
+          accent_color: string;
+          text_color: string;
+          stamp_target: number;
+          reward_title: string;
+          stamp_icon?: string | null;
+        }
+      | {
+          slug: string;
+          name: string;
+          primary_color: string;
+          accent_color: string;
+          text_color: string;
+          stamp_target: number;
+          reward_title: string;
+          stamp_icon?: string | null;
+        }[]
+      | null;
+  } | null = null;
+
+  const primaryQuery = await admin
     .from("loyalty_cards")
     .select(
-      "id, token, google_wallet_object_id, stamps_count, rewards_available, rewards_redeemed, customer_id, merchants(slug, name, primary_color, accent_color, text_color, stamp_target, reward_title)",
+      "id, token, google_wallet_object_id, stamps_count, rewards_available, rewards_redeemed, customer_id, merchants(slug, name, primary_color, accent_color, text_color, stamp_target, reward_title, stamp_icon)",
     )
     .eq("token", token)
     .eq("status", "active")
     .maybeSingle();
 
-  if (error) {
-    throw new Error(`Unable to load loyalty card: ${error.message}`);
+  if (primaryQuery.error && primaryQuery.error.message.includes("stamp_icon")) {
+    const fallbackQuery = await admin
+      .from("loyalty_cards")
+      .select(
+        "id, token, google_wallet_object_id, stamps_count, rewards_available, rewards_redeemed, customer_id, merchants(slug, name, primary_color, accent_color, text_color, stamp_target, reward_title)",
+      )
+      .eq("token", token)
+      .eq("status", "active")
+      .maybeSingle();
+    if (fallbackQuery.error) {
+      throw new Error(`Unable to load loyalty card: ${fallbackQuery.error.message}`);
+    }
+    card = fallbackQuery.data;
+  } else if (primaryQuery.error) {
+    throw new Error(`Unable to load loyalty card: ${primaryQuery.error.message}`);
+  } else {
+    card = primaryQuery.data as typeof card;
   }
+
   if (!card) notFound();
 
   const merchant = Array.isArray(card.merchants) ? card.merchants[0] : card.merchants;
   if (!merchant) notFound();
+  merchantStampIcon = merchant.stamp_icon ?? null;
+  const StampIcon = getStampIconMeta(merchantStampIcon).Icon;
 
   const [historyResult, customerResult, passkeyResult] = await Promise.all([
     admin
@@ -220,7 +272,7 @@ async function LoyaltyCardContent({ params }: LoyaltyCardPageProps) {
                   }`}
                   style={filled ? { backgroundColor: brandColor, color: textColor } : undefined}
                 >
-                  {filled ? "✓" : index + 1}
+                  {filled ? <StampIcon aria-hidden="true" size={18} strokeWidth={2.5} /> : index + 1}
                 </span>
               );
             })}

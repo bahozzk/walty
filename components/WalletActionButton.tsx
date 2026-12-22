@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Share, Smartphone, Wallet } from "lucide-react";
+import { Share, Smartphone } from "lucide-react";
 import { fr } from "@/lib/i18n";
+import { GoogleWalletBadge } from "./GoogleWalletBadge";
 
 type DeviceKind = "unknown" | "android" | "ios" | "desktop";
 
@@ -77,24 +78,22 @@ export function WalletActionButton({
   if (device === "android") {
     return (
       <div className="space-y-2">
-        <button
-          className="button-primary flex w-full items-center justify-center gap-2"
-          disabled={busy}
-          onClick={handleGoogleWallet}
-          type="button"
-        >
-          <Wallet className="h-4 w-4" aria-hidden="true" />
-          {busy
-            ? fr.card.openingWallet
-            : hasGoogleWallet
-              ? fr.card.openGoogleWallet
-              : fr.card.addToGoogleWallet}
-        </button>
+        <GoogleWalletBadge
+          busy={busy}
+          label={
+            busy
+              ? fr.card.openingWallet
+              : hasGoogleWallet
+                ? fr.card.openGoogleWallet
+                : fr.card.addToGoogleWallet
+          }
+          onClick={() => void handleGoogleWallet()}
+        />
         {hasGoogleWallet ? (
-          <p className="text-center text-xs text-slate-500">{fr.card.walletAttached}</p>
+          <p className="text-center text-xs text-[var(--text-muted)]">{fr.card.walletAttached}</p>
         ) : null}
         {error ? (
-          <p className="text-center text-xs font-medium text-red-700" role="alert">
+          <p className="text-center text-xs font-medium text-[var(--danger)]" role="alert">
             {error}
           </p>
         ) : null}
@@ -106,17 +105,17 @@ export function WalletActionButton({
     return (
       <div className="space-y-2.5">
         <button
+          aria-expanded={showIosGuide}
           className="button-secondary flex w-full items-center justify-center gap-2"
           onClick={() => setShowIosGuide((prev) => !prev)}
           type="button"
-          aria-expanded={showIosGuide}
         >
-          <Share className="h-4 w-4" aria-hidden="true" />
+          <Share aria-hidden="true" className="h-4 w-4" />
           {fr.card.iosButton}
         </button>
         {showIosGuide ? (
-          <div className="rounded-xl border border-slate-200 bg-white p-3.5 text-sm leading-6 text-slate-600">
-            <p className="font-medium text-slate-800">{fr.card.iosTitle}</p>
+          <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3.5 text-sm leading-6 text-[var(--text-muted)]">
+            <p className="font-medium text-[var(--text)]">{fr.card.iosTitle}</p>
             <p className="mt-1">{fr.card.iosSteps}</p>
           </div>
         ) : null}
@@ -125,8 +124,8 @@ export function WalletActionButton({
   }
 
   return (
-    <div className="flex items-start gap-2.5 rounded-xl bg-slate-100/80 px-3.5 py-2.5 text-sm text-slate-600">
-      <Smartphone className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" />
+    <div className="flex items-start gap-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-sm text-[var(--text-muted)]">
+      <Smartphone aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-[var(--text-muted)]" />
       <p>{fr.card.desktopFallback}</p>
     </div>
   );
