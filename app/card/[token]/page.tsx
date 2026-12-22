@@ -4,6 +4,7 @@ import { QRCodeSVG } from "qrcode.react";
 import { getAppUrl } from "@/lib/config/env";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { fr } from "@/lib/i18n";
+import { PasskeyButton } from "@/components/PasskeyButton";
 
 interface LoyaltyCardPageProps {
   params: Promise<{ token: string }>;
@@ -107,10 +108,31 @@ async function LoyaltyCardContent({ params }: LoyaltyCardPageProps) {
               ? fr.card.completed
               : fr.card.remaining.replace("{count}", String(remaining))}
           </p>
+          {card.rewards_available > 0 || card.rewards_redeemed > 0 ? (
+            <div className="mt-3 flex flex-wrap items-center justify-center gap-2 text-xs font-medium">
+              {card.rewards_available > 0 ? (
+                <span className="rounded-full bg-emerald-50 px-3 py-1 text-emerald-700 ring-1 ring-emerald-200">
+                  {card.rewards_available} {fr.card.rewardsAvailable}
+                </span>
+              ) : null}
+              {card.rewards_redeemed > 0 ? (
+                <span className="rounded-full bg-slate-100 px-3 py-1 text-slate-600">
+                  {card.rewards_redeemed} {fr.card.rewardsRedeemed}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
           <div className="mx-auto mt-7 w-fit rounded-2xl bg-white p-3 shadow-sm ring-1 ring-slate-100">
             <QRCodeSVG value={`${baseUrl}/card/${card.token}`} size={180} level="M" />
           </div>
           <p className="mt-3 text-sm text-slate-500">{fr.card.scan}</p>
+        </div>
+        <div className="border-t border-slate-100 bg-slate-50 p-5">
+          <PasskeyButton
+            cardToken={card.token}
+            displayName={displayName || undefined}
+            isLinked={Boolean(card.customer_id)}
+          />
         </div>
         <div className="border-t border-slate-100 bg-slate-50 p-5">
           <h2 className="font-semibold">{fr.card.addToHomeTitle}</h2>
