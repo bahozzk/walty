@@ -8,18 +8,26 @@ import {
   Copy,
   ExternalLink,
   Gift,
+  KeyRound,
   LayoutDashboard,
+  LifeBuoy,
+  Minus,
+  Plus,
   Printer,
   QrCode,
   Search,
-  Settings,
-  Users,
+  Trash2,
   UserCog,
+  UserPlus,
+  Users,
+  X,
 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { createClient } from "@/lib/supabase/client";
 import { fr } from "@/lib/i18n";
-import { AppShell } from "./AppShell";
+import { getStampIconMeta } from "@/lib/constants/stamp-icons";
+import { AppShell, type StaffRole } from "./AppShell";
+import { ForcePasswordChange } from "./ForcePasswordChange";
 import { StaffAuthCard } from "./StaffAuthCard";
 import {
   ConfirmBar,
@@ -32,7 +40,7 @@ import {
   type PillTone,
 } from "./UiPrimitives";
 
-type OwnerTab = "overview" | "staff" | "customers" | "settings" | "qr";
+type OwnerTab = "overview" | "staff" | "customers" | "qr" | "support";
 
 interface OwnerMerchant {
   id: string;
@@ -44,6 +52,7 @@ interface OwnerMerchant {
   primary_color: string;
   accent_color: string;
   text_color: string;
+  stamp_icon?: string | null;
   stamp_target: number;
   reward_title: string;
   reward_description: string | null;
@@ -72,6 +81,7 @@ interface OwnerCustomer {
   merchant_id: string;
   customer_id: string | null;
   customer_display_name: string | null;
+  token: string;
   token_preview: string;
   stamps_count: number;
   total_stamps_lifetime: number;
@@ -121,10 +131,9 @@ function getPublicBaseUrl(): string {
 export function OwnerDashboard() {
   const supabase = useMemo(() => createClient(), []);
   const [sessionToken, setSessionToken] = useState("");
+  const [staffRole, setStaffRole] = useState<StaffRole>("owner");
+  const [mustChangePassword, setMustChangePassword] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
-  const [isSigningIn, setIsSigningIn] = useState(false);
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
   const [toast, setToast] = useState<ToastState | null>(null);
   const [activeTab, setActiveTab] = useState<OwnerTab>("overview");
 
@@ -132,20 +141,43 @@ export function OwnerDashboard() {
   const [selectedMerchantId, setSelectedMerchantId] = useState("");
   const [isForbidden, setIsForbidden] = useState(false);
 
-  const [merchantForm, setMerchantForm] = useState<OwnerMerchant | null>(null);
-  const [isSavingMerchant, setIsSavingMerchant] = useState(false);
-
+  // Staff state
   const [staff, setStaff] = useState<StaffMember[]>([]);
   const [staffEmail, setStaffEmail] = useState("");
-  const [staffRole, setStaffRole] = useState<"cashier" | "owner">("cashier");
+  const [staffRoleInput, setStaffRoleInput] = useState<"cashier" | "owner">("cashier");
   const [isAddingStaff, setIsAddingStaff] = useState(false);
   const [staffBusyId, setStaffBusyId] = useState<string | null>(null);
   const [pendingRemoveStaff, setPendingRemoveStaff] = useState<StaffMember | null>(null);
+  const [tempPasswordModal, setTempPasswordModal] = useState<{
+    email: string;
+    password: string;
+  } | null>(null);
+  const [copiedTempPwd, setCopiedTempPwd] = useState(false);
 
+  // Customers state
   const [customers, setCustomers] = useState<OwnerCustomer[]>([]);
   const [customerSearch, setCustomerSearch] = useState("");
   const [isLoadingCustomers, setIsLoadingCustomers] = useState(false);
+  const [customerBusyId, setCustomerBusyId] = useState<string | null>(null);
+  const [pendingDeleteCustomer, setPendingDeleteCustomer] = useState<OwnerCustomer | null>(null);
+  const [createCustomerOpen, setCreateCustomerOpen] = useState(false);
+  const [newFirstName, setNewFirstName] = useState("");
+  const [newLastName, setNewLastName] = useState("");
+  const [newPostalCode, setNewPostalCode] = useState("");
+  const [isCreatingCustomer, setIsCreatingCustomer] = useState(false);
+  const [copiedCardId, setCopiedCardId] = useState<string | null>(null);
+
+  // QR link copy
   const [copiedLink, setCopiedLink] = useState(false);
+
+  // Support state
+  const [supportCategory, setSupportCategory] = useState<
+    "branding" | "reward" | "colors" | "info" | "other"
+  >("colors");
+  const [supportSubject, setSupportSubject] = useState("");
+  const [supportMessage, setSupportMessage] = useState("");
+  const [isSubmittingSupport, setIsSubmittingSupport] = useState(false);
+  const [supportMigrationMissing, setSupportMigrationMissing] = useState(false);
 
   const setStatus = useCallback((message: string, tone: PillTone = "info") => {
     if (!message) {
@@ -158,12 +190,15 @@ export function OwnerDashboard() {
   const resetState = useCallback(() => {
     setMerchants([]);
     setSelectedMerchantId("");
-    setMerchantForm(null);
     setStaff([]);
     setCustomers([]);
     setIsForbidden(false);
     setCustomerSearch("");
     setPendingRemoveStaff(null);
+    setPendingDeleteCustomer(null);
+    setTempPasswordModal(null);
+    setMustChangePassword(false);
+    setStaffRole("owner");
   }, []);
 
   useEffect(() => {
@@ -194,23 +229,39 @@ export function OwnerDashboard() {
   const loadMerchants = useCallback(async () => {
     if (!sessionToken) return;
     setIsForbidden(false);
-    const response = await fetch("/api/owner/merchant", {
-      headers: { Authorization: `Bearer ${sessionToken}` },
-      cache: "no-store",
-    });
 
-    if (response.status === 403) {
+    const [meRes, merchantRes] = await Promise.all([
+      fetch("/api/auth/staff/me", {
+        headers: { Authorization: `Bearer ${sessionToken}` },
+        cache: "no-store",
+      }),
+      fetch("/api/owner/merchant", {
+        headers: { Authorization: `Bearer ${sessionToken}` },
+        cache: "no-store",
+      }),
+    ]);
+
+    if (meRes.ok) {
+      const meData = (await meRes.json()) as {
+        role?: StaffRole;
+        mustChangePassword?: boolean;
+      };
+      if (meData.role) setStaffRole(meData.role);
+      setMustChangePassword(Boolean(meData.mustChangePassword));
+    }
+
+    if (merchantRes.status === 403) {
       setIsForbidden(true);
       setMerchants([]);
       return;
     }
 
-    const payload = (await response.json().catch(() => ({}))) as {
+    const payload = (await merchantRes.json().catch(() => ({}))) as {
       merchants?: OwnerMerchant[];
       error?: string;
     };
 
-    if (!response.ok) {
+    if (!merchantRes.ok) {
       setStatus(payload.error ?? fr.owner.merchantLoadError, "danger");
       return;
     }
@@ -227,11 +278,6 @@ export function OwnerDashboard() {
     if (!sessionToken) return;
     void loadMerchants();
   }, [loadMerchants, sessionToken]);
-
-  useEffect(() => {
-    const selected = merchants.find((m) => m.id === selectedMerchantId) ?? null;
-    setMerchantForm(selected ? { ...selected } : null);
-  }, [merchants, selectedMerchantId]);
 
   const loadStaff = useCallback(async () => {
     if (!sessionToken || !selectedMerchantId) return;
@@ -257,7 +303,7 @@ export function OwnerDashboard() {
     async (query = "") => {
       if (!sessionToken || !selectedMerchantId) return;
       setIsLoadingCustomers(true);
-      const params = new URLSearchParams({ merchantId: selectedMerchantId });
+      const params = new URLSearchParams({ merchantId: selectedMerchantId, limit: "100" });
       if (query.trim()) params.set("q", query.trim());
       const response = await fetch(`/api/owner/customers?${params.toString()}`, {
         headers: { Authorization: `Bearer ${sessionToken}` },
@@ -287,76 +333,10 @@ export function OwnerDashboard() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab, selectedMerchantId, sessionToken]);
 
-  async function handleSignIn(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setIsSigningIn(true);
-    setStatus("");
-    const { data, error } = await supabase.auth.signInWithPassword({
-      email: email.trim(),
-      password,
-    });
-    if (error) {
-      setStatus(fr.cashier.invalidCredentials, "danger");
-    } else if (data.session?.access_token) {
-      setSessionToken(data.session.access_token);
-      setPassword("");
-    }
-    setIsSigningIn(false);
-  }
-
   async function handleSignOut() {
     resetState();
-    setPassword("");
     const { error } = await supabase.auth.signOut();
     if (error) setStatus(fr.cashier.authError, "danger");
-  }
-
-  async function handleSaveMerchant(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!merchantForm || !sessionToken) return;
-    setIsSavingMerchant(true);
-    setStatus("");
-
-    const response = await fetch("/api/owner/merchant", {
-      method: "PATCH",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${sessionToken}`,
-      },
-      body: JSON.stringify({
-        merchantId: merchantForm.id,
-        name: merchantForm.name,
-        category: merchantForm.category ?? "",
-        reward_title: merchantForm.reward_title,
-        reward_description: merchantForm.reward_description ?? "",
-        stamp_target: Number(merchantForm.stamp_target),
-        primary_color: merchantForm.primary_color,
-        accent_color: merchantForm.accent_color,
-        text_color: merchantForm.text_color,
-        address: merchantForm.address ?? "",
-        city: merchantForm.city ?? "",
-        postal_code: merchantForm.postal_code ?? "",
-        phone: merchantForm.phone ?? "",
-        website_url: merchantForm.website_url ?? "",
-        google_review_url: merchantForm.google_review_url ?? "",
-        logo_url: merchantForm.logo_url ?? "",
-      }),
-    });
-
-    const payload = (await response.json().catch(() => ({}))) as {
-      merchant?: OwnerMerchant;
-      error?: string;
-    };
-    setIsSavingMerchant(false);
-
-    if (!response.ok || !payload.merchant) {
-      setStatus(payload.error ?? fr.owner.merchantSaveError, "danger");
-      return;
-    }
-
-    const updated = payload.merchant;
-    setMerchants((current) => current.map((m) => (m.id === updated.id ? updated : m)));
-    setStatus(fr.owner.merchantSaved, "success");
   }
 
   async function handleAddStaff(event: FormEvent<HTMLFormElement>) {
@@ -374,12 +354,13 @@ export function OwnerDashboard() {
       body: JSON.stringify({
         merchantId: selectedMerchantId,
         email: staffEmail.trim(),
-        role: staffRole,
+        role: staffRoleInput,
       }),
     });
 
     const payload = (await response.json().catch(() => ({}))) as {
       member?: StaffMember;
+      tempPassword?: string;
       error?: string;
     };
     setIsAddingStaff(false);
@@ -389,7 +370,12 @@ export function OwnerDashboard() {
       return;
     }
 
+    const addedEmail = staffEmail.trim();
     setStaffEmail("");
+    if (payload.tempPassword) {
+      setCopiedTempPwd(false);
+      setTempPasswordModal({ email: addedEmail, password: payload.tempPassword });
+    }
     setStatus(fr.owner.staffAdded, "success");
     await loadStaff();
   }
@@ -484,6 +470,149 @@ export function OwnerDashboard() {
     await loadStaff();
   }
 
+  async function handleCreateCustomer(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selectedMerchantId || !sessionToken) return;
+    setIsCreatingCustomer(true);
+    setStatus("");
+
+    const response = await fetch("/api/owner/customers", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${sessionToken}`,
+      },
+      body: JSON.stringify({
+        merchantId: selectedMerchantId,
+        firstName: newFirstName.trim(),
+        lastName: newLastName.trim(),
+        postalCode: newPostalCode.trim() || undefined,
+      }),
+    });
+
+    const payload = (await response.json().catch(() => ({}))) as {
+      customer?: OwnerCustomer;
+      error?: string;
+    };
+    setIsCreatingCustomer(false);
+
+    if (!response.ok || !payload.customer) {
+      setStatus(payload.error ?? fr.cardActions.customerCreateError, "danger");
+      return;
+    }
+
+    setCustomers((current) => [payload.customer!, ...current]);
+    setNewFirstName("");
+    setNewLastName("");
+    setNewPostalCode("");
+    setCreateCustomerOpen(false);
+    setStatus(fr.cardActions.customerCreated, "success");
+  }
+
+  async function handleCustomerAction(
+    row: OwnerCustomer,
+    action: "stamp_add" | "stamp_remove" | "reward_redeem",
+  ) {
+    if (!sessionToken || customerBusyId) return;
+    setCustomerBusyId(row.card_id);
+    setStatus("");
+
+    try {
+      const response = await fetch("/api/wallet/stamp", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${sessionToken}`,
+        },
+        body: JSON.stringify({
+          cardId: row.card_id,
+          action,
+          amount: 1,
+          source: "pos_scan",
+          idempotencyKey: crypto.randomUUID(),
+        }),
+      });
+
+      const result = (await response.json().catch(() => ({}))) as {
+        card?: {
+          stamps_count: number;
+          total_stamps_lifetime?: number;
+          rewards_available: number;
+          rewards_redeemed: number;
+          last_visit_at: string | null;
+        };
+        error?: string;
+      };
+
+      if (!response.ok || !result.card) {
+        setStatus(result.error ?? fr.cashier.actionError, "danger");
+        return;
+      }
+
+      setCustomers((current) =>
+        current.map((c) =>
+          c.card_id === row.card_id
+            ? {
+                ...c,
+                stamps_count: result.card!.stamps_count,
+                total_stamps_lifetime:
+                  result.card!.total_stamps_lifetime ?? c.total_stamps_lifetime,
+                rewards_available: result.card!.rewards_available,
+                rewards_redeemed: result.card!.rewards_redeemed,
+                last_visit_at: result.card!.last_visit_at,
+              }
+            : c,
+        ),
+      );
+      setStatus(
+        action === "stamp_add"
+          ? fr.cashier.stamp
+          : action === "stamp_remove"
+            ? fr.cashier.undo
+            : fr.cashier.reward,
+        "success",
+      );
+    } finally {
+      setCustomerBusyId(null);
+    }
+  }
+
+  async function handleDeleteCustomer(row: OwnerCustomer) {
+    if (!sessionToken) return;
+    setCustomerBusyId(row.card_id);
+    setPendingDeleteCustomer(null);
+    setStatus("");
+
+    const response = await fetch(`/api/owner/customers/${encodeURIComponent(row.card_id)}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${sessionToken}` },
+    });
+
+    const payload = (await response.json().catch(() => ({}))) as { error?: string };
+    setCustomerBusyId(null);
+
+    if (!response.ok) {
+      setStatus(payload.error ?? fr.cashier.deleteError, "danger");
+      return;
+    }
+
+    setCustomers((current) => current.filter((c) => c.card_id !== row.card_id));
+    setStatus(fr.cardActions.cardDeleted, "success");
+  }
+
+  async function handleCopyCardLink(row: OwnerCustomer) {
+    const base = getPublicBaseUrl();
+    const url = base ? `${base}/card/${row.token}` : `/card/${row.token}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedCardId(row.card_id);
+      setStatus(fr.cardActions.linkCopied, "success");
+      setTimeout(() => setCopiedCardId(null), 2000);
+    } catch {
+      setStatus(fr.errors.generic, "warning");
+    }
+  }
+
   async function handleCopyUrl(url: string) {
     try {
       await navigator.clipboard.writeText(url);
@@ -495,9 +624,50 @@ export function OwnerDashboard() {
     }
   }
 
+  async function handleSubmitSupport(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!sessionToken || !selectedMerchantId) return;
+    setIsSubmittingSupport(true);
+    setStatus("");
+    setSupportMigrationMissing(false);
+
+    const response = await fetch("/api/owner/support", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${sessionToken}`,
+      },
+      body: JSON.stringify({
+        merchantId: selectedMerchantId,
+        category: supportCategory,
+        subject: supportSubject.trim(),
+        message: supportMessage.trim(),
+      }),
+    });
+
+    const payload = (await response.json().catch(() => ({}))) as {
+      error?: string;
+      migrationMissing?: boolean;
+    };
+    setIsSubmittingSupport(false);
+
+    if (!response.ok) {
+      if (payload.migrationMissing) {
+        setSupportMigrationMissing(true);
+      } else {
+        setStatus(payload.error ?? fr.supportRequest.error, "danger");
+      }
+      return;
+    }
+
+    setSupportSubject("");
+    setSupportMessage("");
+    setStatus(fr.supportRequest.sent, "success");
+  }
+
   if (isLoading) {
     return (
-      <AppShell area="owner" subtitle={fr.brand.legalName} title={fr.owner.title}>
+      <AppShell area="owner" role="owner" subtitle={fr.brand.legalName} title={fr.owner.title}>
         <div className="space-y-4">
           <SkeletonCard lines={2} />
           <SkeletonCard lines={3} />
@@ -508,11 +678,23 @@ export function OwnerDashboard() {
 
   if (!sessionToken) {
     return (
-      <AppShell area="owner" subtitle={fr.brand.legalName} title={fr.owner.title}>
+      <AppShell area="owner" role="cashier" subtitle={fr.brand.legalName} title={fr.owner.title}>
         <StaffAuthCard
           nextPath="/owner"
           onSignedIn={(token) => setSessionToken(token)}
           subtitle={fr.owner.subtitle}
+        />
+      </AppShell>
+    );
+  }
+
+  if (mustChangePassword) {
+    return (
+      <AppShell area="owner" role="cashier" subtitle={fr.brand.legalName} title={fr.owner.title}>
+        <ForcePasswordChange
+          onCompleted={() => setMustChangePassword(false)}
+          onSignOut={() => void handleSignOut()}
+          sessionToken={sessionToken}
         />
       </AppShell>
     );
@@ -533,14 +715,15 @@ export function OwnerDashboard() {
     { id: "overview", label: fr.common.overviewTab, icon: LayoutDashboard },
     { id: "staff", label: fr.owner.tabStaff, icon: UserCog },
     { id: "customers", label: fr.owner.tabCustomers, icon: Users },
-    { id: "settings", label: fr.common.settingsTab, icon: Settings },
     { id: "qr", label: fr.common.qrTab, icon: QrCode },
+    { id: "support", label: fr.supportRequest.tab, icon: LifeBuoy },
   ];
 
   return (
     <AppShell
       area="owner"
       onSignOut={() => void handleSignOut()}
+      role={staffRole}
       subtitle={fr.owner.subtitle}
       title={fr.owner.title}
     >
@@ -561,6 +744,7 @@ export function OwnerDashboard() {
                     onChange={(event) => {
                       setSelectedMerchantId(event.target.value);
                       setPendingRemoveStaff(null);
+                      setPendingDeleteCustomer(null);
                     }}
                     value={selectedMerchantId}
                   >
@@ -584,10 +768,7 @@ export function OwnerDashboard() {
                 ) : null}
               </div>
 
-              <nav
-                aria-label={fr.owner.title}
-                className="flex gap-1.5 overflow-x-auto pb-1"
-              >
+              <nav aria-label={fr.owner.title} className="flex gap-1.5 overflow-x-auto pb-1">
                 {tabs.map(({ id, label, icon: Icon }) => {
                   const active = activeTab === id;
                   return (
@@ -595,7 +776,7 @@ export function OwnerDashboard() {
                       key={id}
                       className={`inline-flex min-h-10 shrink-0 items-center gap-2 rounded-xl px-3.5 text-sm font-medium transition ${
                         active
-                          ? "bg-blue-700 text-white dark:bg-blue-600"
+                          ? "bg-[var(--walty-accent)] text-[var(--walty-accent-text)]"
                           : "bg-[var(--surface-muted)] text-[var(--text-muted)] hover:text-[var(--text)]"
                       }`}
                       onClick={() => {
@@ -657,11 +838,11 @@ export function OwnerDashboard() {
                       </button>
                       <button
                         className="button-secondary min-h-10 text-xs"
-                        onClick={() => setActiveTab("settings")}
+                        onClick={() => setActiveTab("support")}
                         type="button"
                       >
-                        <Settings aria-hidden="true" size={15} />
-                        {fr.common.settingsTab}
+                        <LifeBuoy aria-hidden="true" size={15} />
+                        {fr.supportRequest.tab}
                       </button>
                       <Link className="button-secondary min-h-10 text-xs" href="/pro">
                         {fr.owner.navCashier}
@@ -678,6 +859,7 @@ export function OwnerDashboard() {
                       name={activeMerchant.name}
                       primaryColor={activeMerchant.primary_color}
                       rewardTitle={activeMerchant.reward_title}
+                      stampIcon={activeMerchant.stamp_icon}
                       stampTarget={activeMerchant.stamp_target}
                       textColor={activeMerchant.text_color}
                     />
@@ -686,249 +868,7 @@ export function OwnerDashboard() {
               </div>
             ) : null}
 
-            {/* Settings Tab with Live Mini Loyalty Card Preview */}
-            {activeTab === "settings" && merchantForm ? (
-              <div className="grid gap-6 lg:grid-cols-3">
-                <form
-                  className="card-surface space-y-5 lg:col-span-2"
-                  onSubmit={handleSaveMerchant}
-                >
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <label className="field-label">
-                      {fr.owner.fieldName}
-                      <input
-                        className="field-input"
-                        onChange={(e) => setMerchantForm({ ...merchantForm, name: e.target.value })}
-                        required
-                        value={merchantForm.name}
-                      />
-                    </label>
-                    <label className="field-label">
-                      {fr.owner.fieldCategory}
-                      <input
-                        className="field-input"
-                        onChange={(e) =>
-                          setMerchantForm({ ...merchantForm, category: e.target.value })
-                        }
-                        value={merchantForm.category ?? ""}
-                      />
-                    </label>
-                    <label className="field-label">
-                      {fr.owner.fieldRewardTitle}
-                      <input
-                        className="field-input"
-                        onChange={(e) =>
-                          setMerchantForm({ ...merchantForm, reward_title: e.target.value })
-                        }
-                        required
-                        value={merchantForm.reward_title}
-                      />
-                    </label>
-                    <label className="field-label">
-                      {fr.owner.fieldStampTarget}
-                      <input
-                        className="field-input"
-                        max={50}
-                        min={2}
-                        onChange={(e) =>
-                          setMerchantForm({
-                            ...merchantForm,
-                            stamp_target: Number(e.target.value) || 2,
-                          })
-                        }
-                        required
-                        type="number"
-                        value={merchantForm.stamp_target}
-                      />
-                    </label>
-                    <label className="field-label sm:col-span-2">
-                      {fr.owner.fieldRewardDescription}
-                      <input
-                        className="field-input"
-                        onChange={(e) =>
-                          setMerchantForm({ ...merchantForm, reward_description: e.target.value })
-                        }
-                        value={merchantForm.reward_description ?? ""}
-                      />
-                    </label>
-                    <label className="field-label">
-                      {fr.owner.fieldPrimaryColor}
-                      <div className="flex items-center gap-2">
-                        <input
-                          aria-label={fr.owner.fieldPrimaryColor}
-                          className="h-11 w-12 shrink-0 cursor-pointer rounded-xl border border-[var(--border)] bg-transparent p-1"
-                          onChange={(e) =>
-                            setMerchantForm({ ...merchantForm, primary_color: e.target.value })
-                          }
-                          type="color"
-                          value={
-                            /^#[0-9A-Fa-f]{6}$/.test(merchantForm.primary_color)
-                              ? merchantForm.primary_color
-                              : "#2563eb"
-                          }
-                        />
-                        <input
-                          className="field-input flex-1"
-                          onChange={(e) =>
-                            setMerchantForm({ ...merchantForm, primary_color: e.target.value })
-                          }
-                          pattern="^#[0-9A-Fa-f]{6}$"
-                          required
-                          value={merchantForm.primary_color}
-                        />
-                      </div>
-                    </label>
-                    <label className="field-label">
-                      {fr.owner.fieldAccentColor}
-                      <div className="flex items-center gap-2">
-                        <input
-                          aria-label={fr.owner.fieldAccentColor}
-                          className="h-11 w-12 shrink-0 cursor-pointer rounded-xl border border-[var(--border)] bg-transparent p-1"
-                          onChange={(e) =>
-                            setMerchantForm({ ...merchantForm, accent_color: e.target.value })
-                          }
-                          type="color"
-                          value={
-                            /^#[0-9A-Fa-f]{6}$/.test(merchantForm.accent_color)
-                              ? merchantForm.accent_color
-                              : "#f59e0b"
-                          }
-                        />
-                        <input
-                          className="field-input flex-1"
-                          onChange={(e) =>
-                            setMerchantForm({ ...merchantForm, accent_color: e.target.value })
-                          }
-                          pattern="^#[0-9A-Fa-f]{6}$"
-                          required
-                          value={merchantForm.accent_color}
-                        />
-                      </div>
-                    </label>
-                    <label className="field-label">
-                      {fr.owner.fieldTextColor}
-                      <div className="flex items-center gap-2">
-                        <input
-                          aria-label={fr.owner.fieldTextColor}
-                          className="h-11 w-12 shrink-0 cursor-pointer rounded-xl border border-[var(--border)] bg-transparent p-1"
-                          onChange={(e) =>
-                            setMerchantForm({ ...merchantForm, text_color: e.target.value })
-                          }
-                          type="color"
-                          value={
-                            /^#[0-9A-Fa-f]{6}$/.test(merchantForm.text_color)
-                              ? merchantForm.text_color
-                              : "#ffffff"
-                          }
-                        />
-                        <input
-                          className="field-input flex-1"
-                          onChange={(e) =>
-                            setMerchantForm({ ...merchantForm, text_color: e.target.value })
-                          }
-                          pattern="^#[0-9A-Fa-f]{6}$"
-                          required
-                          value={merchantForm.text_color}
-                        />
-                      </div>
-                    </label>
-                    <label className="field-label">
-                      {fr.owner.fieldPhone}
-                      <input
-                        className="field-input"
-                        onChange={(e) =>
-                          setMerchantForm({ ...merchantForm, phone: e.target.value })
-                        }
-                        value={merchantForm.phone ?? ""}
-                      />
-                    </label>
-                    <label className="field-label sm:col-span-2">
-                      {fr.owner.fieldAddress}
-                      <input
-                        className="field-input"
-                        onChange={(e) =>
-                          setMerchantForm({ ...merchantForm, address: e.target.value })
-                        }
-                        value={merchantForm.address ?? ""}
-                      />
-                    </label>
-                    <label className="field-label">
-                      {fr.owner.fieldPostalCode}
-                      <input
-                        className="field-input"
-                        onChange={(e) =>
-                          setMerchantForm({ ...merchantForm, postal_code: e.target.value })
-                        }
-                        value={merchantForm.postal_code ?? ""}
-                      />
-                    </label>
-                    <label className="field-label">
-                      {fr.owner.fieldCity}
-                      <input
-                        className="field-input"
-                        onChange={(e) => setMerchantForm({ ...merchantForm, city: e.target.value })}
-                        value={merchantForm.city ?? ""}
-                      />
-                    </label>
-                    <label className="field-label">
-                      {fr.owner.fieldWebsiteUrl}
-                      <input
-                        className="field-input"
-                        onChange={(e) =>
-                          setMerchantForm({ ...merchantForm, website_url: e.target.value })
-                        }
-                        type="url"
-                        value={merchantForm.website_url ?? ""}
-                      />
-                    </label>
-                    <label className="field-label">
-                      {fr.owner.fieldGoogleReviewUrl}
-                      <input
-                        className="field-input"
-                        onChange={(e) =>
-                          setMerchantForm({ ...merchantForm, google_review_url: e.target.value })
-                        }
-                        type="url"
-                        value={merchantForm.google_review_url ?? ""}
-                      />
-                    </label>
-                    <label className="field-label sm:col-span-2">
-                      {fr.owner.fieldLogoUrl}
-                      <input
-                        className="field-input"
-                        onChange={(e) =>
-                          setMerchantForm({ ...merchantForm, logo_url: e.target.value })
-                        }
-                        type="url"
-                        value={merchantForm.logo_url ?? ""}
-                      />
-                    </label>
-                  </div>
-                  <button className="button-primary" disabled={isSavingMerchant} type="submit">
-                    {isSavingMerchant ? fr.owner.merchantSaving : fr.owner.merchantSave}
-                  </button>
-                </form>
-
-                {/* Live Mini Loyalty Card Preview */}
-                <aside className="space-y-3 lg:sticky lg:top-24 lg:self-start">
-                  <div className="card-surface space-y-3">
-                    <h2 className="text-sm font-semibold text-[var(--text)]">
-                      {fr.common.previewLabel}
-                    </h2>
-                    <MiniCardPreview
-                      accentColor={merchantForm.accent_color}
-                      name={merchantForm.name}
-                      primaryColor={merchantForm.primary_color}
-                      rewardTitle={merchantForm.reward_title}
-                      stampTarget={merchantForm.stamp_target}
-                      textColor={merchantForm.text_color}
-                    />
-                  </div>
-                </aside>
-              </div>
-            ) : null}
-
-            {/* Staff Tab */}
+            {/* Staff Tab with Auto-Provisioning Temp Password Modal */}
             {activeTab === "staff" ? (
               <div className="space-y-5">
                 <form className="card-surface space-y-4" onSubmit={handleAddStaff}>
@@ -947,8 +887,8 @@ export function OwnerDashboard() {
                     <select
                       aria-label={fr.owner.staffRole}
                       className="field-input"
-                      onChange={(e) => setStaffRole(e.target.value as "cashier" | "owner")}
-                      value={staffRole}
+                      onChange={(e) => setStaffRoleInput(e.target.value as "cashier" | "owner")}
+                      value={staffRoleInput}
                     >
                       <option value="cashier">{fr.owner.roleCashier}</option>
                       <option value="owner">{fr.owner.roleOwner}</option>
@@ -1046,143 +986,173 @@ export function OwnerDashboard() {
               </div>
             ) : null}
 
-            {/* Customers Tab */}
+            {/* Customers Tab with Full CRUD */}
             {activeTab === "customers" ? (
               <section className="card-surface space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <h2 className="text-base font-semibold text-[var(--text)]">
                     {fr.owner.customersTitle}
                   </h2>
-                  <form
-                    className="flex w-full gap-2 sm:w-auto"
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      void loadCustomers(customerSearch);
-                    }}
-                  >
-                    <div className="relative flex-1 sm:w-64">
-                      <Search
-                        aria-hidden="true"
-                        className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)]"
-                        size={15}
-                      />
-                      <input
-                        className="field-input min-h-10 w-full py-1.5 pl-9 text-sm"
-                        onChange={(e) => setCustomerSearch(e.target.value)}
-                        placeholder={fr.owner.customersSearchPlaceholder}
-                        value={customerSearch}
-                      />
-                    </div>
-                    <button className="button-primary min-h-10 py-1.5 text-sm" type="submit">
-                      {fr.cashier.search}
+                  <div className="flex flex-wrap gap-2">
+                    <form
+                      className="flex gap-2"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        void loadCustomers(customerSearch);
+                      }}
+                    >
+                      <div className="relative sm:w-56">
+                        <Search
+                          aria-hidden="true"
+                          className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)]"
+                          size={15}
+                        />
+                        <input
+                          className="field-input min-h-10 w-full py-1.5 pl-9 text-sm"
+                          onChange={(e) => setCustomerSearch(e.target.value)}
+                          placeholder={fr.owner.customersSearchPlaceholder}
+                          value={customerSearch}
+                        />
+                      </div>
+                      <button className="button-secondary min-h-10 py-1.5 text-sm" type="submit">
+                        {fr.cashier.search}
+                      </button>
+                    </form>
+                    <button
+                      className="button-primary min-h-10 px-3.5 py-1.5 text-sm"
+                      onClick={() => setCreateCustomerOpen(true)}
+                      type="button"
+                    >
+                      <UserPlus aria-hidden="true" size={15} />
+                      {fr.cardActions.newCustomer}
                     </button>
-                  </form>
+                  </div>
                 </div>
+
+                {pendingDeleteCustomer ? (
+                  <ConfirmBar
+                    busy={customerBusyId === pendingDeleteCustomer.card_id}
+                    confirmLabel={fr.cardActions.deleteCard}
+                    danger
+                    message={`${fr.cardActions.deleteCardConfirm} (${
+                      pendingDeleteCustomer.customer_display_name ||
+                      pendingDeleteCustomer.token_preview
+                    })`}
+                    onCancel={() => setPendingDeleteCustomer(null)}
+                    onConfirm={() => void handleDeleteCustomer(pendingDeleteCustomer)}
+                  />
+                ) : null}
 
                 {isLoadingCustomers ? (
                   <SkeletonCard lines={4} />
                 ) : customers.length === 0 ? (
                   <EmptyState title={fr.owner.customersEmpty} />
                 ) : (
-                  <>
-                    {/* Desktop table */}
-                    <div className="hidden overflow-x-auto md:block">
-                      <table className="w-full text-left text-sm">
-                        <thead className="border-b border-[var(--border)] text-xs text-[var(--text-muted)]">
-                          <tr>
-                            <th className="py-2.5 pr-4">{fr.owner.colCustomer}</th>
-                            <th className="py-2.5 pr-4">{fr.owner.colStamps}</th>
-                            <th className="py-2.5 pr-4">{fr.owner.colLifetime}</th>
-                            <th className="py-2.5 pr-4">{fr.owner.colRewards}</th>
-                            <th className="py-2.5 pr-4">{fr.owner.colLastVisit}</th>
-                            <th className="py-2.5">{fr.owner.colStatus}</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-[var(--border)]">
-                          {customers.map((row) => (
-                            <tr key={row.card_id}>
-                              <td className="py-3 pr-4 font-medium text-[var(--text)]">
+                  <ul className="space-y-2.5">
+                    {customers.map((row) => {
+                      const busy = customerBusyId === row.card_id;
+                      return (
+                        <li
+                          key={row.card_id}
+                          className="card-elevated flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
+                        >
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="truncate font-semibold text-[var(--text)]">
                                 {row.customer_display_name || row.token_preview}
-                              </td>
-                              <td className="tabular-nums py-3 pr-4">{row.stamps_count}</td>
-                              <td className="tabular-nums py-3 pr-4">
-                                {row.total_stamps_lifetime}
-                              </td>
-                              <td className="tabular-nums py-3 pr-4">
-                                {row.rewards_available} / {row.rewards_redeemed}
-                              </td>
-                              <td className="py-3 pr-4 text-[var(--text-muted)]">
-                                {row.last_visit_at ? (
-                                  <span>
-                                    <strong className="font-medium text-[var(--text)]">
-                                      {formatRelativeFr(row.last_visit_at)}
-                                    </strong>{" "}
-                                    <span className="tabular-nums text-xs">
-                                      ({new Date(row.last_visit_at).toLocaleDateString("fr-FR")})
-                                    </span>
-                                  </span>
-                                ) : (
-                                  fr.owner.neverVisited
-                                )}
-                              </td>
-                              <td className="py-3">
-                                <StatusPill tone={getCardStatusTone(row.status)}>
-                                  {getCardStatusLabel(row.status)}
+                              </span>
+                              <StatusPill tone={getCardStatusTone(row.status)}>
+                                {getCardStatusLabel(row.status)}
+                              </StatusPill>
+                              {row.rewards_available > 0 ? (
+                                <StatusPill tone="success">
+                                  <Gift aria-hidden="true" className="mr-1" size={11} />
+                                  {row.rewards_available}
                                 </StatusPill>
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
+                              ) : null}
+                            </div>
+                            <div className="flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-[var(--text-muted)]">
+                              <span className="tabular-nums">
+                                {fr.owner.colStamps} :{" "}
+                                <strong className="text-[var(--text)]">{row.stamps_count}</strong>
+                              </span>
+                              <span className="tabular-nums">
+                                {fr.owner.colLifetime} :{" "}
+                                <strong className="text-[var(--text)]">
+                                  {row.total_stamps_lifetime}
+                                </strong>
+                              </span>
+                              <span className="inline-flex items-center gap-1">
+                                <Clock aria-hidden="true" size={12} />
+                                {row.last_visit_at
+                                  ? `${formatRelativeFr(row.last_visit_at)} (${new Date(
+                                      row.last_visit_at,
+                                    ).toLocaleDateString("fr-FR")})`
+                                  : fr.owner.neverVisited}
+                              </span>
+                            </div>
+                          </div>
 
-                    {/* Mobile cards */}
-                    <ul className="space-y-3 md:hidden">
-                      {customers.map((row) => (
-                        <li key={row.card_id} className="card-elevated space-y-2">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="truncate font-semibold text-[var(--text)]">
-                              {row.customer_display_name || row.token_preview}
-                            </span>
-                            <StatusPill tone={getCardStatusTone(row.status)}>
-                              {getCardStatusLabel(row.status)}
-                            </StatusPill>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              aria-label={fr.cashier.stamp}
+                              className="button-primary min-h-9 px-2.5 py-1 text-xs"
+                              disabled={busy}
+                              onClick={() => void handleCustomerAction(row, "stamp_add")}
+                              type="button"
+                            >
+                              <Plus aria-hidden="true" size={14} />
+                              {fr.cardActions.stampPlus}
+                            </button>
+                            <button
+                              aria-label={fr.cashier.undo}
+                              className="button-secondary min-h-9 px-2.5 py-1 text-xs"
+                              disabled={busy || row.stamps_count <= 0}
+                              onClick={() => void handleCustomerAction(row, "stamp_remove")}
+                              type="button"
+                            >
+                              <Minus aria-hidden="true" size={14} />
+                            </button>
+                            <button
+                              aria-label={fr.cashier.reward}
+                              className="button-secondary min-h-9 px-2.5 py-1 text-xs"
+                              disabled={busy || row.rewards_available <= 0}
+                              onClick={() => void handleCustomerAction(row, "reward_redeem")}
+                              type="button"
+                            >
+                              <Gift aria-hidden="true" size={14} />
+                            </button>
+                            <button
+                              aria-label={fr.cardActions.copyCardLink}
+                              className="button-secondary min-h-9 px-2.5 py-1 text-xs"
+                              onClick={() => void handleCopyCardLink(row)}
+                              type="button"
+                            >
+                              {copiedCardId === row.card_id ? (
+                                <Check aria-hidden="true" size={14} />
+                              ) : (
+                                <Copy aria-hidden="true" size={14} />
+                              )}
+                            </button>
+                            <button
+                              aria-label={fr.cardActions.deleteCard}
+                              className="button-danger min-h-9 px-2.5 py-1 text-xs"
+                              disabled={busy}
+                              onClick={() => setPendingDeleteCustomer(row)}
+                              type="button"
+                            >
+                              <Trash2 aria-hidden="true" size={14} />
+                            </button>
                           </div>
-                          <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-[var(--text-muted)]">
-                            <span className="tabular-nums">
-                              {fr.owner.colStamps} :{" "}
-                              <strong className="text-[var(--text)]">{row.stamps_count}</strong>
-                            </span>
-                            <span className="tabular-nums">
-                              {fr.owner.colLifetime} :{" "}
-                              <strong className="text-[var(--text)]">
-                                {row.total_stamps_lifetime}
-                              </strong>
-                            </span>
-                            <span className="tabular-nums">
-                              {fr.owner.colRewards} :{" "}
-                              <strong className="text-[var(--text)]">
-                                {row.rewards_available}/{row.rewards_redeemed}
-                              </strong>
-                            </span>
-                          </div>
-                          <p className="flex items-center gap-1.5 text-xs text-[var(--text-muted)]">
-                            <Clock aria-hidden="true" size={12} />
-                            {row.last_visit_at
-                              ? `${formatRelativeFr(row.last_visit_at)} (${new Date(
-                                  row.last_visit_at,
-                                ).toLocaleDateString("fr-FR")})`
-                              : fr.owner.neverVisited}
-                          </p>
                         </li>
-                      ))}
-                    </ul>
-                  </>
+                      );
+                    })}
+                  </ul>
                 )}
               </section>
             ) : null}
 
-            {/* QR Comptoir (Printable A5/A4 Stand) */}
+            {/* QR Comptoir */}
             {activeTab === "qr" && activeMerchant ? (
               <div className="space-y-5">
                 <div className="no-print card-surface flex flex-wrap items-center justify-between gap-3">
@@ -1218,22 +1188,21 @@ export function OwnerDashboard() {
                   </div>
                 </div>
 
-                {/* Printable poster card (renders on screen AND cleanly in @media print) */}
-                <div className="print-poster mx-auto flex max-w-md flex-col items-center gap-6 rounded-3xl border border-[var(--border)] bg-white p-8 text-center text-slate-900 shadow-sm">
+                <div className="print-poster mx-auto flex max-w-md flex-col items-center gap-6 rounded-3xl border border-[var(--border)] bg-white p-8 text-center text-neutral-900 shadow-sm">
                   <div className="space-y-2">
                     <span
                       className="inline-block rounded-full px-3 py-1 text-xs font-semibold uppercase tracking-wide"
                       style={{
-                        backgroundColor: activeMerchant.primary_color || "#2563eb",
+                        backgroundColor: activeMerchant.primary_color || "#171717",
                         color: activeMerchant.text_color || "#ffffff",
                       }}
                     >
                       {fr.common.posterTitle}
                     </span>
-                    <h3 className="text-2xl font-bold tracking-tight text-slate-900">
+                    <h3 className="text-2xl font-bold tracking-tight text-neutral-900">
                       {activeMerchant.name}
                     </h3>
-                    <p className="text-sm font-medium text-slate-700">{fr.common.posterCta}</p>
+                    <p className="text-sm font-medium text-neutral-700">{fr.common.posterCta}</p>
                   </div>
 
                   <div className="qr-safe-box">
@@ -1247,19 +1216,224 @@ export function OwnerDashboard() {
                   </div>
 
                   <div className="space-y-1.5">
-                    <p className="text-sm font-semibold text-slate-900">
+                    <p className="text-sm font-semibold text-neutral-900">
                       <Gift aria-hidden="true" className="mr-1.5 inline" size={16} />
                       {activeMerchant.reward_title}
                     </p>
-                    <p className="text-xs text-slate-600">{fr.common.posterHint}</p>
-                    <p className="pt-2 font-mono text-[11px] text-slate-500">{publicMerchantUrl}</p>
+                    <p className="text-xs text-neutral-600">{fr.common.posterHint}</p>
+                    <p className="pt-2 font-mono text-[11px] text-neutral-500">
+                      {publicMerchantUrl}
+                    </p>
                   </div>
                 </div>
               </div>
             ) : null}
+
+            {/* Support Tab */}
+            {activeTab === "support" ? (
+              <form className="card-surface space-y-5" onSubmit={handleSubmitSupport}>
+                <div>
+                  <h2 className="text-base font-semibold text-[var(--text)]">
+                    {fr.supportRequest.title}
+                  </h2>
+                  <p className="mt-1 text-sm text-[var(--text-muted)]">
+                    {fr.supportRequest.subtitle}
+                  </p>
+                </div>
+
+                {supportMigrationMissing ? (
+                  <InlineToast message={fr.supportRequest.migrationMissing} tone="warning" />
+                ) : null}
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <label className="field-label">
+                    {fr.supportRequest.category}
+                    <select
+                      className="field-input"
+                      onChange={(e) =>
+                        setSupportCategory(
+                          e.target.value as "branding" | "reward" | "colors" | "info" | "other",
+                        )
+                      }
+                      value={supportCategory}
+                    >
+                      <option value="colors">{fr.supportRequest.categoryColors}</option>
+                      <option value="reward">{fr.supportRequest.categoryReward}</option>
+                      <option value="branding">{fr.supportRequest.categoryBranding}</option>
+                      <option value="info">{fr.supportRequest.categoryInfo}</option>
+                      <option value="other">{fr.supportRequest.categoryOther}</option>
+                    </select>
+                  </label>
+                  <label className="field-label">
+                    {fr.supportRequest.subject}
+                    <input
+                      className="field-input"
+                      onChange={(e) => setSupportSubject(e.target.value)}
+                      placeholder={fr.supportRequest.subjectPlaceholder}
+                      required
+                      value={supportSubject}
+                    />
+                  </label>
+                  <label className="field-label sm:col-span-2">
+                    {fr.supportRequest.message}
+                    <textarea
+                      className="field-input min-h-32 py-3"
+                      onChange={(e) => setSupportMessage(e.target.value)}
+                      placeholder={fr.supportRequest.messagePlaceholder}
+                      required
+                      value={supportMessage}
+                    />
+                  </label>
+                </div>
+
+                <button className="button-primary" disabled={isSubmittingSupport} type="submit">
+                  {isSubmittingSupport ? fr.supportRequest.submitting : fr.supportRequest.submit}
+                </button>
+              </form>
+            ) : null}
           </>
         )}
       </div>
+
+      {/* Temp Password One-Time Modal */}
+      {tempPasswordModal ? (
+        <div
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+          role="dialog"
+        >
+          <div className="card-surface w-full max-w-md space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <span
+                  className="flex size-10 shrink-0 items-center justify-center rounded-xl"
+                  style={{ background: "var(--walty-accent-soft)", color: "var(--walty-accent)" }}
+                >
+                  <KeyRound aria-hidden="true" size={18} />
+                </span>
+                <div>
+                  <h3 className="text-base font-bold text-[var(--text)]">
+                    {fr.tempPassword.modalTitle}
+                  </h3>
+                  <p className="text-xs text-[var(--text-muted)]">{tempPasswordModal.email}</p>
+                </div>
+              </div>
+              <button
+                aria-label={fr.common.close}
+                className="button-ghost min-h-9 px-2 py-1"
+                onClick={() => setTempPasswordModal(null)}
+                type="button"
+              >
+                <X aria-hidden="true" size={16} />
+              </button>
+            </div>
+
+            <p className="text-sm text-[var(--text-muted)]">{fr.tempPassword.modalBody}</p>
+
+            <div className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface-muted)] px-4 py-3">
+              <code className="font-mono text-lg font-bold tracking-widest text-[var(--text)]">
+                {tempPasswordModal.password}
+              </code>
+              <button
+                className="button-secondary min-h-9 px-3 py-1.5 text-xs"
+                onClick={async () => {
+                  await navigator.clipboard.writeText(tempPasswordModal.password);
+                  setCopiedTempPwd(true);
+                  setTimeout(() => setCopiedTempPwd(false), 2000);
+                }}
+                type="button"
+              >
+                {copiedTempPwd ? (
+                  <Check aria-hidden="true" size={14} />
+                ) : (
+                  <Copy aria-hidden="true" size={14} />
+                )}
+                {copiedTempPwd ? fr.tempPassword.copied : fr.tempPassword.copy}
+              </button>
+            </div>
+
+            <p className="text-xs font-medium text-[var(--warning)]">{fr.tempPassword.warning}</p>
+
+            <button
+              className="button-primary w-full"
+              onClick={() => setTempPasswordModal(null)}
+              type="button"
+            >
+              {fr.tempPassword.done}
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Create Customer Modal */}
+      {createCustomerOpen ? (
+        <div
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+          role="dialog"
+        >
+          <form
+            className="card-surface w-full max-w-md space-y-4"
+            onSubmit={handleCreateCustomer}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-base font-bold text-[var(--text)]">
+                {fr.cardActions.createCustomerTitle}
+              </h3>
+              <button
+                aria-label={fr.common.close}
+                className="button-ghost min-h-9 px-2 py-1"
+                onClick={() => setCreateCustomerOpen(false)}
+                type="button"
+              >
+                <X aria-hidden="true" size={16} />
+              </button>
+            </div>
+
+            <label className="field-label">
+              {fr.cardActions.firstName}
+              <input
+                className="field-input"
+                onChange={(e) => setNewFirstName(e.target.value)}
+                required
+                value={newFirstName}
+              />
+            </label>
+            <label className="field-label">
+              {fr.cardActions.lastName}
+              <input
+                className="field-input"
+                onChange={(e) => setNewLastName(e.target.value)}
+                required
+                value={newLastName}
+              />
+            </label>
+            <label className="field-label">
+              {fr.cardActions.postalCode}
+              <input
+                className="field-input"
+                onChange={(e) => setNewPostalCode(e.target.value)}
+                value={newPostalCode}
+              />
+            </label>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                className="button-secondary"
+                onClick={() => setCreateCustomerOpen(false)}
+                type="button"
+              >
+                {fr.common.cancel}
+              </button>
+              <button className="button-primary" disabled={isCreatingCustomer} type="submit">
+                {isCreatingCustomer
+                  ? fr.cardActions.creatingCustomer
+                  : fr.cardActions.createCustomerCta}
+              </button>
+            </div>
+          </form>
+        </div>
+      ) : null}
     </AppShell>
   );
 }
@@ -1269,6 +1443,7 @@ function MiniCardPreview({
   primaryColor,
   accentColor,
   textColor,
+  stampIcon,
   stampTarget,
   rewardTitle,
 }: {
@@ -1276,14 +1451,16 @@ function MiniCardPreview({
   primaryColor: string;
   accentColor: string;
   textColor: string;
+  stampIcon?: string | null;
   stampTarget: number;
   rewardTitle: string;
 }) {
-  const safePrimary = /^#[0-9A-Fa-f]{6}$/.test(primaryColor) ? primaryColor : "#2563eb";
-  const safeAccent = /^#[0-9A-Fa-f]{6}$/.test(accentColor) ? accentColor : "#f59e0b";
+  const safePrimary = /^#[0-9A-Fa-f]{6}$/.test(primaryColor) ? primaryColor : "#171717";
+  const safeAccent = /^#[0-9A-Fa-f]{6}$/.test(accentColor) ? accentColor : "#0f766e";
   const safeText = /^#[0-9A-Fa-f]{6}$/.test(textColor) ? textColor : "#ffffff";
   const clampedTarget = Math.max(2, Math.min(20, Number(stampTarget) || 10));
   const previewFilled = Math.min(3, clampedTarget - 1);
+  const StampIcon = getStampIconMeta(stampIcon).Icon;
 
   return (
     <div
@@ -1298,7 +1475,7 @@ function MiniCardPreview({
           <p className="truncate text-lg font-bold">{name || fr.home.demoBusiness}</p>
         </div>
         <span
-          className="shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-bold text-slate-950"
+          className="shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-bold text-neutral-950"
           style={{ backgroundColor: safeAccent }}
         >
           {previewFilled}/{clampedTarget}
@@ -1310,12 +1487,15 @@ function MiniCardPreview({
           <span
             key={idx}
             aria-hidden="true"
-            className="size-4 rounded-full border transition-all"
+            className="flex size-6 items-center justify-center rounded-full border transition-all"
             style={{
               backgroundColor: idx < previewFilled ? safeAccent : "transparent",
               borderColor: idx < previewFilled ? safeAccent : "rgba(255,255,255,0.45)",
+              color: idx < previewFilled ? "#0a0a0a" : "transparent",
             }}
-          />
+          >
+            {idx < previewFilled ? <StampIcon size={12} strokeWidth={2.5} /> : null}
+          </span>
         ))}
       </div>
 
