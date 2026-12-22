@@ -56,10 +56,14 @@ export function CashierDashboard() {
   const [selectedCard, setSelectedCard] = useState<LoyaltyCard | null>(null);
   const [scannerOpen, setScannerOpen] = useState(false);
   const [showDuplicateWarning, setShowDuplicateWarning] = useState(false);
+  const [hidActive, setHidActive] = useState(false);
 
   const searchSeqRef = useRef(0);
   const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scanInFlightRef = useRef(false);
+  const hidBufferRef = useRef("");
+  const hidLastKeyTimeRef = useRef(0);
+  const hidResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isActionPending = pendingAction !== null;
   const activeMerchant = selectedCard ? merchantsById[selectedCard.merchant_id] : undefined;
 
@@ -303,6 +307,76 @@ export function CashierDashboard() {
     setStatus(message);
   }, []);
 
+  useEffect(() => {
+    if (!sessionToken) return;
+
+    const resetHidBuffer = () => {
+      hidBufferRef.current = "";
+      hidLastKeyTimeRef.current = 0;
+      setHidActive(false);
+    };
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+
+      const target = event.target as HTMLElement | null;
+      if (target) {
+        const tag = target.tagName;
+        if (
+          tag === "INPUT" ||
+          tag === "TEXTAREA" ||
+          tag === "SELECT" ||
+          target.isContentEditable
+        ) {
+          return;
+        }
+      }
+
+      const now = Date.now();
+      if (event.key === "Enter") {
+        const scanned = hidBufferRef.current.trim();
+        if (hidResetTimerRef.current) {
+          clearTimeout(hidResetTimerRef.current);
+          hidResetTimerRef.current = null;
+        }
+        resetHidBuffer();
+        if (scanned.length >= 8) {
+          event.preventDefault();
+          handleScan(scanned);
+        }
+        return;
+      }
+
+      if (event.key.length !== 1) return;
+
+      if (hidLastKeyTimeRef.current && now - hidLastKeyTimeRef.current > 80) {
+        hidBufferRef.current = "";
+      }
+
+      hidBufferRef.current += event.key;
+      hidLastKeyTimeRef.current = now;
+      if (hidBufferRef.current.length >= 3) {
+        setHidActive(true);
+      }
+
+      if (hidResetTimerRef.current) clearTimeout(hidResetTimerRef.current);
+      hidResetTimerRef.current = setTimeout(() => {
+        resetHidBuffer();
+      }, 150);
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      if (hidResetTimerRef.current) {
+        clearTimeout(hidResetTimerRef.current);
+        hidResetTimerRef.current = null;
+      }
+      hidBufferRef.current = "";
+      hidLastKeyTimeRef.current = 0;
+    };
+  }, [handleScan, sessionToken]);
+
   async function handleAction(action: CashierAction) {
     if (!selectedCard || !sessionToken || isActionPending) return;
     if (action === "delete" && !window.confirm(fr.cashier.deleteConfirm)) return;
@@ -483,7 +557,12 @@ export function CashierDashboard() {
 
       <section className="card-surface space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-lg font-semibold">{fr.cashier.scannerTitle}</h2>
+          <div>
+            <h2 className="text-lg font-semibold">{fr.cashier.scannerTitle}</h2>
+            <p className="mt-1 text-xs text-slate-500">
+              {hidActive ? fr.cashier.hidDetected : fr.cashier.hidReady}
+            </p>
+          </div>
           <button
             className="button-secondary"
             disabled={isActionPending}
@@ -515,9 +594,17 @@ export function CashierDashboard() {
           <ul className="divide-y divide-slate-100">
             {results.map((card) => (
               <li key={card.id} className="flex items-center justify-between gap-4 py-3">
-                <span className="font-medium">{getCardDisplayName(card)}</span>
+                <div className="min-w-0">
+                  <span className="block truncate font-medium">{getCardDisplayName(card)}</span>
+                  <span className="block text-xs text-slate-500">
+                    {fr.cashier.lastVisit} :{" "}
+                    {card.last_visit_at
+                      ? new Date(card.last_visit_at).toLocaleString("fr-FR")
+                      : fr.cashier.neverVisited}
+                  </span>
+                </div>
                 <button
-                  className="button-secondary"
+                  className="button-secondary shrink-0"
                   disabled={isActionPending}
                   onClick={() => selectCard(card)}
                   type="button"
