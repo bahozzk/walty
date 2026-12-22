@@ -55,25 +55,29 @@ export async function GET(request: Request) {
     return noStoreJson({ error: fr.cashier.noResults }, 400);
   }
 
-  const { data: isAdminData, error: adminCheckError } = await auth.userClient.rpc("is_platform_admin");
+  const [
+    { data: isAdminData, error: adminCheckError },
+    { data: memberships, error: membershipError },
+  ] = await Promise.all([
+    auth.userClient.rpc("is_platform_admin"),
+    auth.userClient
+      .from("merchant_members")
+      .select("merchant_id")
+      .eq("user_id", auth.userId)
+      .eq("is_active", true)
+      .in("role", ["owner", "cashier"]),
+  ]);
+
   if (adminCheckError) {
     console.error("Unable to verify platform admin status.", adminCheckError);
     return noStoreJson({ error: fr.cashier.permissionCheckError }, 500);
   }
-  const isPlatformAdmin = Boolean(isAdminData);
-
-  const { data: memberships, error: membershipError } = await auth.userClient
-    .from("merchant_members")
-    .select("merchant_id")
-    .eq("user_id", auth.userId)
-    .eq("is_active", true)
-    .in("role", ["owner", "cashier"]);
-
   if (membershipError) {
     console.error("Unable to load merchant memberships.", membershipError);
     return noStoreJson({ error: fr.cashier.permissionCheckError }, 500);
   }
 
+  const isPlatformAdmin = Boolean(isAdminData);
   const memberMerchantIds = (memberships ?? []).map((row) => row.merchant_id);
 
   let authorizedMerchantIds: string[];
@@ -103,25 +107,6 @@ export async function GET(request: Request) {
     return noStoreJson({ merchants: [], cards: [] });
   }
 
-  const { data: merchantsData, error: merchantsError } = await auth.admin
-    .from("merchants")
-    .select("id, slug, name, primary_color, stamp_target, reward_title")
-    .in("id", authorizedMerchantIds);
-
-  if (merchantsError) {
-    console.error("Unable to load merchant summaries.", merchantsError);
-    return noStoreJson({ error: fr.cashier.searchError }, 500);
-  }
-
-  const merchants: MerchantSummaryDto[] = (merchantsData ?? []).map((m) => ({
-    id: m.id,
-    slug: m.slug,
-    name: m.name,
-    primary_color: m.primary_color,
-    stamp_target: m.stamp_target,
-    reward_title: m.reward_title,
-  }));
-
   let cardQuery = auth.admin
     .from("loyalty_cards")
     .select(
@@ -135,11 +120,35 @@ export async function GET(request: Request) {
     cardQuery = cardQuery.eq("token", rawToken);
   }
 
-  const { data: cardsData, error: cardsError } = await cardQuery;
+  const [
+    { data: merchantsData, error: merchantsError },
+    { data: cardsData, error: cardsError },
+  ] = await Promise.all([
+    auth.admin
+      .from("merchants")
+      .select("id, slug, name, primary_color, stamp_target, reward_title")
+      .in("id", authorizedMerchantIds),
+    cardQuery,
+  ]);
+
+  if (merchantsError) {
+    console.error("Unable to load merchant summaries.", merchantsError);
+    return noStoreJson({ error: fr.cashier.searchError }, 500);
+  }
+
   if (cardsError) {
     console.error("Unable to load loyalty cards for merchant.", cardsError);
     return noStoreJson({ error: fr.cashier.searchError }, 500);
   }
+
+  const merchants: MerchantSummaryDto[] = (merchantsData ?? []).map((m) => ({
+    id: m.id,
+    slug: m.slug,
+    name: m.name,
+    primary_color: m.primary_color,
+    stamp_target: m.stamp_target,
+    reward_title: m.reward_title,
+  }));
 
   const rawCards = cardsData ?? [];
   const customerIds = Array.from(

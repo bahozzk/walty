@@ -13,8 +13,13 @@ import {
 import { LandingHeader } from "@/components/LandingHeader";
 import { fr } from "@/lib/i18n";
 
-export default function HomePage() {
-  const year = new Date().getFullYear();
+async function getCopyrightYear() {
+  "use cache";
+  return new Date().getFullYear();
+}
+
+export default async function HomePage() {
+  const year = await getCopyrightYear();
 
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">

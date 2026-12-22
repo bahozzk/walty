@@ -174,14 +174,17 @@ export function PasskeyButton({ cardToken, displayName, hasPasskey }: PasskeyBut
   return (
     <div className="space-y-3">
       <div>
-        <h2 className="font-semibold text-slate-900">{fr.passkey.title}</h2>
-        <p className="mt-1 text-sm leading-6 text-slate-600">
+        <h2 className="font-semibold text-[var(--text)]">{fr.passkey.title}</h2>
+        <p className="mt-1 text-sm leading-6 text-[var(--text-muted)]">
           {linked ? fr.passkey.cardSaved : fr.passkey.description}
         </p>
       </div>
 
       {!supported ? (
-        <p className="rounded-lg bg-slate-100 px-3 py-2 text-sm text-slate-700" role="status">
+        <p
+          className="rounded-lg bg-[var(--surface-muted)] px-3 py-2 text-sm text-[var(--text)]"
+          role="status"
+        >
           {fr.passkey.unsupported}
         </p>
       ) : (
@@ -198,15 +201,15 @@ export function PasskeyButton({ cardToken, displayName, hasPasskey }: PasskeyBut
           ) : null}
 
           {session ? (
-            <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-3.5 text-left">
+            <div className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--surface-elevated)] p-3.5 text-left">
               <div className="flex items-center justify-between gap-2">
-                <p className="text-sm font-medium text-slate-800">
+                <p className="text-sm font-medium text-[var(--text)]">
                   {session.displayName
                     ? fr.passkey.signedInAs.replace("{name}", session.displayName)
                     : fr.passkey.signedInGeneric}
                 </p>
                 <button
-                  className="text-xs font-medium text-slate-600 underline underline-offset-2 hover:text-slate-900 disabled:opacity-50"
+                  className="text-xs font-medium text-[var(--text-muted)] underline underline-offset-2 hover:text-[var(--text)] disabled:opacity-50"
                   disabled={isBusy}
                   onClick={handleSignOut}
                   type="button"
@@ -216,11 +219,11 @@ export function PasskeyButton({ cardToken, displayName, hasPasskey }: PasskeyBut
               </div>
 
               <div>
-                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                <p className="text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
                   {fr.passkey.yourCards}
                 </p>
                 {session.cards.length === 0 ? (
-                  <p className="mt-1 text-sm text-slate-600">{fr.passkey.noCards}</p>
+                  <p className="mt-1 text-sm text-[var(--text-muted)]">{fr.passkey.noCards}</p>
                 ) : (
                   <ul className="mt-2 space-y-2">
                     {session.cards.map((savedCard) => {
@@ -228,22 +231,24 @@ export function PasskeyButton({ cardToken, displayName, hasPasskey }: PasskeyBut
                       return (
                         <li
                           key={savedCard.token}
-                          className="flex items-center justify-between gap-3 rounded-lg bg-slate-50 px-3 py-2 text-sm"
+                          className="flex items-center justify-between gap-3 rounded-lg bg-[var(--surface-muted)] px-3 py-2 text-sm"
                         >
                           <div className="min-w-0">
-                            <p className="font-medium text-slate-800">
+                            <p className="font-medium text-[var(--text)]">
                               {savedCard.stamps_count} {fr.card.stamps}
                               {savedCard.rewards_available > 0
                                 ? ` · ${savedCard.rewards_available} ${fr.card.rewardsAvailable}`
                                 : ""}
                             </p>
                             {isCurrent ? (
-                              <p className="text-xs text-slate-500">{fr.passkey.currentCard}</p>
+                              <p className="text-xs text-[var(--text-muted)]">
+                                {fr.passkey.currentCard}
+                              </p>
                             ) : null}
                           </div>
                           {!isCurrent ? (
                             <Link
-                              className="shrink-0 text-xs font-semibold text-slate-700 underline underline-offset-2 hover:text-slate-900"
+                              className="shrink-0 text-xs font-semibold text-[var(--walty-accent)] underline underline-offset-2 hover:opacity-80"
                               href={`/card/${savedCard.token}`}
                             >
                               {fr.passkey.openCard}
@@ -261,7 +266,7 @@ export function PasskeyButton({ cardToken, displayName, hasPasskey }: PasskeyBut
       )}
 
       {statusMessage ? (
-        <p className="text-sm text-slate-700" role="status">
+        <p className="text-sm text-[var(--text)]" role="status">
           {statusMessage}
         </p>
       ) : null}
@@ -345,7 +350,10 @@ export function PasskeySignInButton({ merchantId }: PasskeySignInButtonProps) {
 
   if (!supported) {
     return (
-      <p className="rounded-lg bg-slate-100 px-3 py-2 text-sm text-slate-700" role="status">
+      <p
+        className="rounded-lg bg-[var(--surface-muted)] px-3 py-2 text-sm text-[var(--text)]"
+        role="status"
+      >
         {fr.passkey.unsupported}
       </p>
     );
@@ -353,7 +361,9 @@ export function PasskeySignInButton({ merchantId }: PasskeySignInButtonProps) {
 
   return (
     <div className="space-y-2.5 text-center">
-      <p className="text-sm font-medium text-slate-600">{fr.passkey.alreadyHaveAccount}</p>
+      <p className="text-sm font-medium text-[var(--text-muted)]">
+        {fr.passkey.alreadyHaveAccount}
+      </p>
       <button
         className="button-secondary w-full"
         disabled={busy}
@@ -363,7 +373,7 @@ export function PasskeySignInButton({ merchantId }: PasskeySignInButtonProps) {
         {busy ? fr.passkey.signingIn : fr.passkey.signIn}
       </button>
       {statusMessage ? (
-        <p className="text-sm text-slate-700" role="status">
+        <p className="text-sm text-[var(--text)]" role="status">
           {statusMessage}
         </p>
       ) : null}
