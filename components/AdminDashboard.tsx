@@ -16,6 +16,7 @@ import {
 import { createClient } from "@/lib/supabase/client";
 import { fr } from "@/lib/i18n";
 import { AppShell } from "./AppShell";
+import { StaffAuthCard } from "./StaffAuthCard";
 import {
   ConfirmBar,
   EmptyState,
@@ -621,44 +622,11 @@ export function AdminDashboard() {
   if (!sessionToken) {
     return (
       <AppShell area="admin" subtitle={fr.brand.legalName} title={fr.admin.title}>
-        <form className="card-surface mx-auto max-w-md space-y-5" onSubmit={handleSignIn}>
-          <div>
-            <h2 className="text-xl font-semibold text-[var(--text)]">{fr.cashier.signInTitle}</h2>
-            <p className="mt-1 text-sm text-[var(--text-muted)]">{fr.admin.subtitle}</p>
-          </div>
-          <label className="field-label">
-            {fr.cashier.email}
-            <input
-              autoComplete="email"
-              className="field-input"
-              onChange={(event) => setEmail(event.target.value)}
-              required
-              type="email"
-              value={email}
-            />
-          </label>
-          <label className="field-label">
-            {fr.cashier.password}
-            <input
-              autoComplete="current-password"
-              className="field-input"
-              onChange={(event) => setPassword(event.target.value)}
-              required
-              type="password"
-              value={password}
-            />
-          </label>
-          {toast ? (
-            <InlineToast
-              message={toast.message}
-              onDismiss={() => setToast(null)}
-              tone={toast.tone}
-            />
-          ) : null}
-          <button className="button-primary w-full" disabled={isSigningIn} type="submit">
-            {isSigningIn ? fr.cashier.signingIn : fr.cashier.signInPassword}
-          </button>
-        </form>
+        <StaffAuthCard
+          nextPath="/admin"
+          onSignedIn={(token) => setSessionToken(token)}
+          subtitle={fr.admin.subtitle}
+        />
       </AppShell>
     );
   }
