@@ -10,37 +10,37 @@ interface GoogleWalletBadgeProps {
 }
 
 /**
- * Renders the Google Wallet pill button.
- * To swap in Google's official downloaded FR SVG badge zero-code, place the file at:
- *   public/images/add-to-google-wallet-fr.svg
- * and set NEXT_PUBLIC_GOOGLE_WALLET_BADGE_ASSET=true.
+ * Renders Google's official French "Ajouter à Google Wallet" SVG badge
+ * from /images/add-to-google-wallet-fr.svg, with an inline fallback strictly
+ * if the image asset fails to load.
  */
 export function GoogleWalletBadge({
   label = fr.card.addToGoogleWallet,
   busy = false,
   onClick,
 }: GoogleWalletBadgeProps) {
-  const useOfficialAsset = process.env.NEXT_PUBLIC_GOOGLE_WALLET_BADGE_ASSET === "true";
   const [imgFailed, setImgFailed] = useState(false);
 
   return (
     <button
       aria-label={label}
-      className="flex min-h-12 w-full items-center justify-center gap-3 rounded-full border border-neutral-700 bg-[#1f1f1f] px-5 py-2.5 text-sm font-medium text-white shadow-sm transition hover:bg-[#2a2a2a] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[var(--walty-accent-soft)] disabled:cursor-not-allowed disabled:opacity-60"
+      className="inline-flex min-h-12 w-full items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[var(--walty-accent-soft)] disabled:cursor-not-allowed disabled:opacity-60"
       disabled={busy}
       onClick={onClick}
       type="button"
     >
-      {useOfficialAsset && !imgFailed ? (
+      {!imgFailed ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img
           alt={label}
-          className="h-9 w-auto"
+          className="h-12 w-auto max-w-full rounded-full transition hover:opacity-95 dark:ring-1 dark:ring-neutral-700"
+          height={55}
           onError={() => setImgFailed(true)}
           src="/images/add-to-google-wallet-fr.svg"
+          width={199}
         />
       ) : (
-        <>
+        <span className="flex min-h-12 w-full items-center justify-center gap-3 rounded-full border border-neutral-700 bg-[#1f1f1f] px-5 py-2.5 text-sm font-medium text-white shadow-sm transition hover:bg-[#2a2a2a]">
           <svg
             aria-hidden="true"
             className="size-6 shrink-0"
@@ -56,7 +56,7 @@ export function GoogleWalletBadge({
             />
           </svg>
           <span className="truncate font-semibold tracking-tight">{label}</span>
-        </>
+        </span>
       )}
     </button>
   );

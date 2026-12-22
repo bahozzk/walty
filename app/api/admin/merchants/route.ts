@@ -317,3 +317,36 @@ export async function PATCH(request: Request) {
     stampIconMissing,
   });
 }
+
+const deleteMerchantSchema = z.object({
+  id: z.string().regex(uuidRegex),
+});
+
+export async function DELETE(request: Request) {
+  const guard = await requirePlatformAdmin(request);
+  if (!guard.ok) return guard.response;
+
+  const rawBody = await request.json().catch(() => null);
+  const parsed = deleteMerchantSchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return noStoreJson({ error: fr.admin.invalidPayload }, 400);
+  }
+
+  const { data, error } = await guard.context.admin
+    .from("merchants")
+    .delete()
+    .eq("id", parsed.data.id)
+    .select("id")
+    .maybeSingle();
+
+  if (error) {
+    console.error("Unable to delete merchant.", { code: error.code, error });
+    return noStoreJson({ error: fr.adminMerchant.deleteError }, 500);
+  }
+
+  if (!data) {
+    return noStoreJson({ error: fr.admin.notFound }, 404);
+  }
+
+  return noStoreJson({ deleted: true, id: data.id });
+}
