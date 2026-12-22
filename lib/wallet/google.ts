@@ -3,6 +3,7 @@ import "server-only";
 import { createHash } from "node:crypto";
 import { GoogleAuth } from "google-auth-library";
 import jwt from "jsonwebtoken";
+import { getAppUrl } from "@/lib/config/env";
 import { fr } from "@/lib/i18n";
 import type { WalletCardUpdate, WalletProvider } from "./types";
 
@@ -49,14 +50,6 @@ function getPrivateKey(): string {
     throw new Error("Missing GOOGLE_WALLET_PRIVATE_KEY.");
   }
   return privateKey.replace(/\\n/g, "\n");
-}
-
-function getAppUrl(): string {
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL?.trim();
-  if (!appUrl) {
-    throw new Error("Missing NEXT_PUBLIC_APP_URL.");
-  }
-  return appUrl;
 }
 
 function getClientEmail(): string {
