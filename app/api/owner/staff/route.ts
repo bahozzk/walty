@@ -89,6 +89,18 @@ export async function GET(request: Request) {
   return noStoreJson({ staff });
 }
 
+import { randomInt } from "node:crypto";
+
+const TEMP_PASSWORD_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+function generateReadableTempPassword(): string {
+  let chars = "";
+  for (let i = 0; i < 8; i++) {
+    chars += TEMP_PASSWORD_ALPHABET[randomInt(0, TEMP_PASSWORD_ALPHABET.length)];
+  }
+  return `${chars.slice(0, 4)}-${chars.slice(4)}`;
+}
+
 export async function POST(request: Request) {
   const rawBody = await request.json().catch(() => null);
   const parsed = addStaffSchema.safeParse(rawBody);
@@ -101,7 +113,7 @@ export async function POST(request: Request) {
   if (!guard.ok) return guard.response;
 
   const { admin } = guard.context;
-  const { data: profile, error: profileError } = await admin
+  const { data: existingProfile, error: profileError } = await admin
     .from("profiles")
     .select("id, email, full_name")
     .eq("email", email)
@@ -112,8 +124,46 @@ export async function POST(request: Request) {
     return noStoreJson({ error: fr.owner.staffSaveError }, 500);
   }
 
-  if (!profile) {
-    return noStoreJson({ error: fr.owner.staffUserNotFound }, 404);
+  let targetUserId: string;
+  let targetEmail: string | null = email;
+  let targetFullName: string | null = null;
+  let tempPassword: string | null = null;
+
+  if (existingProfile) {
+    targetUserId = existingProfile.id;
+    targetEmail = existingProfile.email;
+    targetFullName = existingProfile.full_name;
+  } else {
+    tempPassword = generateReadableTempPassword();
+    const { data: createdUser, error: createUserError } = await admin.auth.admin.createUser({
+      email,
+      password: tempPassword,
+      email_confirm: true,
+      app_metadata: {
+        must_change_password: true,
+      },
+    });
+
+    if (createUserError || !createdUser?.user) {
+      console.error("Unable to auto-provision staff auth user.", createUserError);
+      return noStoreJson({ error: fr.owner.staffSaveError }, 500);
+    }
+
+    targetUserId = createdUser.user.id;
+    targetEmail = createdUser.user.email ?? email;
+
+    // Ensure profile row exists cleanly (ignore duplicate if trigger already created it)
+    const { error: profileUpsertError } = await admin.from("profiles").upsert(
+      {
+        id: targetUserId,
+        email: targetEmail,
+      },
+      { onConflict: "id" },
+    );
+
+    if (profileUpsertError) {
+      console.error("Unable to ensure profile row for new staff user.", profileUpsertError);
+    }
   }
 
   const { data: member, error: upsertError } = await admin
@@ -121,7 +171,7 @@ export async function POST(request: Request) {
     .upsert(
       {
         merchant_id: merchantId,
-        user_id: profile.id,
+        user_id: targetUserId,
         role,
         is_active: true,
       },
@@ -137,11 +187,17 @@ export async function POST(request: Request) {
 
   const staffMember: StaffMemberDto = {
     ...member,
-    email: profile.email,
-    full_name: profile.full_name,
+    email: targetEmail,
+    full_name: targetFullName,
   };
 
-  return noStoreJson({ member: staffMember }, 201);
+  return noStoreJson(
+    {
+      member: staffMember,
+      ...(tempPassword ? { tempPassword } : {}),
+    },
+    201,
+  );
 }
 
 export async function PATCH(request: Request) {
