@@ -19,7 +19,7 @@ export default function MerchantRegistrationPage({ params }: MerchantRegistratio
   return (
     <Suspense
       fallback={
-        <main className="flex min-h-screen items-center justify-center px-4 py-8">
+        <main className="flex min-h-[100dvh] items-center justify-center px-4 py-8">
           <section className="card-surface h-[34rem] w-full max-w-md animate-pulse" aria-hidden="true" />
         </main>
       }
@@ -52,7 +52,7 @@ async function MerchantRegistrationContent({ params }: MerchantRegistrationPageP
   const previewSlots = Math.min(Math.max(merchant.stamp_target, 2), 10);
 
   return (
-    <main className="flex min-h-screen flex-col items-center justify-center px-4 py-8 sm:py-12">
+    <main className="flex min-h-[100dvh] flex-col items-center justify-center px-4 py-8 sm:py-12">
       <div className="mb-4 flex w-full max-w-md items-center justify-between">
         <span className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--text-muted)]">
           {fr.brand.name}
