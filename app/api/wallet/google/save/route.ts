@@ -5,15 +5,36 @@ import { fr } from "@/lib/i18n";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createSaveUrl } from "@/lib/wallet/google";
 
-const registrationSchema = z.object({
-  slug: z.string().trim().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).min(2).max(80),
-  firstName: z.string().trim().min(1).max(80),
-  lastName: z.string().trim().max(80).optional(),
-  postalCode: z.string().trim().regex(/^\d{5}$/).optional(),
-  email: z.string().trim().email().max(254).optional(),
-  existingToken: z.string().trim().regex(/^[a-z0-9_-]{8,128}$/i).optional(),
-  walletPlatform: z.enum(["google", "web_fallback"]).default("google"),
-}).strict();
+const slugSchema = z.string().trim().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).min(2).max(80);
+
+const registrationSchema = z
+  .object({
+    slug: slugSchema.optional(),
+    merchantSlug: slugSchema.optional(),
+    firstName: z.string().trim().min(1).max(80).optional(),
+    lastName: z.string().trim().max(80).optional(),
+    postalCode: z.string().trim().regex(/^\d{5}$/).optional(),
+    email: z.string().trim().email().max(254).optional(),
+    existingToken: z.string().trim().regex(/^[a-z0-9_-]{8,128}$/i).optional(),
+    walletPlatform: z.enum(["google", "web_fallback"]).default("google"),
+  })
+  .strict()
+  .superRefine((data, ctx) => {
+    if (!data.slug && !data.merchantSlug) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Merchant slug is required.",
+        path: ["slug"],
+      });
+    }
+    if (!data.existingToken && !data.firstName) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "First name is required for new cards.",
+        path: ["firstName"],
+      });
+    }
+  });
 
 function generateCardToken(): string {
   return `${crypto.randomUUID()}${crypto.randomUUID()}`.replaceAll("-", "");
@@ -23,13 +44,18 @@ function getBrandClassPrefix(): string {
   return fr.brand.name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "app";
 }
 
-function buildDisplayName(firstName: string, lastName?: string): string {
+function buildDisplayName(firstName?: string, lastName?: string): string {
   return [firstName, lastName].filter(Boolean).join(" ").trim().slice(0, 120);
 }
 
 export async function POST(request: Request) {
   const parsed = registrationSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
+    return NextResponse.json({ error: fr.errors.invalidRegistration }, { status: 400 });
+  }
+
+  const resolvedSlug = parsed.data.slug ?? parsed.data.merchantSlug;
+  if (!resolvedSlug) {
     return NextResponse.json({ error: fr.errors.invalidRegistration }, { status: 400 });
   }
 
@@ -47,7 +73,7 @@ export async function POST(request: Request) {
   const { data: merchant, error: merchantError } = await admin
     .from("merchants")
     .select("id, slug, name, primary_color, stamp_target, reward_title, google_wallet_class_id, logo_url")
-    .eq("slug", parsed.data.slug)
+    .eq("slug", resolvedSlug)
     .eq("status", "active")
     .maybeSingle();
 
@@ -75,8 +101,9 @@ export async function POST(request: Request) {
     google_wallet_object_id: string | null;
   } | null = null;
   let customerId: string | null = null;
+  let resolvedFirstName = parsed.data.firstName ?? "";
 
-  // Reuse an existing active card when a matching token is supplied.
+  // Reuse an existing active card when a matching token is supplied (never create a duplicate).
   if (parsed.data.existingToken) {
     const { data: existingCard, error: existingCardError } = await admin
       .from("loyalty_cards")
@@ -90,9 +117,22 @@ export async function POST(request: Request) {
       console.error("Unable to check existing loyalty card by token.", existingCardError);
       return NextResponse.json({ error: fr.api.cardCreateError }, { status: 500 });
     }
-    if (existingCard) {
-      card = existingCard;
-      customerId = existingCard.customer_id;
+    if (!existingCard) {
+      return NextResponse.json({ error: fr.cashier.cardMissing }, { status: 404 });
+    }
+    card = existingCard;
+    customerId = existingCard.customer_id;
+
+    if (!resolvedFirstName && customerId) {
+      const { data: existingCustomer } = await admin
+        .from("customers")
+        .select("display_name")
+        .eq("id", customerId)
+        .maybeSingle();
+      const firstWord = existingCustomer?.display_name?.trim().split(/\s+/)[0];
+      if (firstWord) {
+        resolvedFirstName = firstWord;
+      }
     }
   }
 
@@ -145,7 +185,7 @@ export async function POST(request: Request) {
           `${issuerId}.${getBrandClassPrefix()}_${merchant.slug.replace(/-/g, "_")}`,
         objectId,
         businessName: merchant.name,
-        firstName: parsed.data.firstName,
+        firstName: resolvedFirstName || "Client",
         qrToken: cardToken,
         currentStamps: card?.stamps_count ?? 0,
         stampsRequired: merchant.stamp_target,

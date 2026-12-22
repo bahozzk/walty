@@ -19,7 +19,7 @@ export async function GET() {
   const [{ data: customer, error: customerError }, { data: cards, error: cardsError }] = await Promise.all([
     admin
       .from("customers")
-      .select("id, display_name")
+      .select("id, display_name, email")
       .eq("id", session.customerId)
       .maybeSingle(),
     admin
@@ -38,6 +38,7 @@ export async function GET() {
     customer: {
       id: customer.id,
       display_name: customer.display_name,
+      email: customer.email,
     },
     cards: (cards ?? []).map((card) => ({
       token: card.token,
