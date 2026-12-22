@@ -314,6 +314,8 @@ export function AdminDashboard() {
   const [copiedSlug, setCopiedSlug] = useState<string | null>(null);
   const [editingMerchant, setEditingMerchant] = useState<MerchantDraft | null>(null);
   const [isSavingMerchant, setIsSavingMerchant] = useState(false);
+  const [deleteSlugConfirm, setDeleteSlugConfirm] = useState("");
+  const [isDeletingMerchant, setIsDeletingMerchant] = useState(false);
 
   // Customers & instant slide-over drawer
   const [customers, setCustomers] = useState<AdminCustomer[]>([]);
@@ -630,7 +632,39 @@ export function AdminDashboard() {
       );
     }
     setEditingMerchant(null);
+    setDeleteSlugConfirm("");
     setStatus(fr.admin.merchantUpdated, "success");
+    void loadMerchants();
+  }
+
+  async function handleDeleteMerchant() {
+    if (!sessionToken || !editingMerchant) return;
+    if (deleteSlugConfirm.trim() !== editingMerchant.slug) return;
+    setIsDeletingMerchant(true);
+    setStatus("");
+
+    const response = await fetch("/api/admin/merchants", {
+      method: "DELETE",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${sessionToken}`,
+      },
+      body: JSON.stringify({ id: editingMerchant.id }),
+    });
+
+    const payload = (await response.json().catch(() => ({}))) as { error?: string };
+    setIsDeletingMerchant(false);
+
+    if (!response.ok) {
+      setStatus(payload.error ?? fr.adminMerchant.deleteError, "danger");
+      return;
+    }
+
+    const deletedId = editingMerchant.id;
+    setMerchants((prev) => prev.filter((m) => m.id !== deletedId));
+    setEditingMerchant(null);
+    setDeleteSlugConfirm("");
+    setStatus(fr.adminMerchant.deleted, "success");
     void loadMerchants();
   }
 
@@ -950,6 +984,7 @@ export function AdminDashboard() {
     <AppShell
       area="admin"
       onSignOut={() => void handleSignOut()}
+      role={isForbidden ? undefined : "admin"}
       subtitle={fr.admin.subtitle}
       title={fr.admin.title}
     >
@@ -1970,12 +2005,50 @@ export function AdminDashboard() {
                   />
                 </label>
               </div>
+
+              {/* Danger Zone: inline slug-confirmed merchant deletion */}
+              <div className="space-y-3 rounded-2xl border border-red-500/30 bg-[var(--danger-bg)] p-4">
+                <div>
+                  <h3 className="text-sm font-semibold text-[var(--danger)]">
+                    {fr.adminMerchant.deleteSectionTitle}
+                  </h3>
+                  <p className="mt-1 text-xs leading-5 text-[var(--text-muted)]">
+                    {fr.adminMerchant.deleteWarning}
+                  </p>
+                </div>
+                <label className="field-label text-xs">
+                  {fr.adminMerchant.deleteConfirmLabel.replace("{slug}", editingMerchant.slug)}
+                  <input
+                    autoComplete="off"
+                    className="field-input font-mono text-sm"
+                    onChange={(e) => setDeleteSlugConfirm(e.target.value)}
+                    placeholder={editingMerchant.slug}
+                    value={deleteSlugConfirm}
+                  />
+                </label>
+                <button
+                  className="button-danger w-full sm:w-auto"
+                  disabled={
+                    isDeletingMerchant ||
+                    deleteSlugConfirm.trim() !== editingMerchant.slug
+                  }
+                  onClick={() => void handleDeleteMerchant()}
+                  type="button"
+                >
+                  {isDeletingMerchant
+                    ? fr.adminMerchant.deleting
+                    : fr.adminMerchant.deleteButton}
+                </button>
+              </div>
             </form>
 
-            <div className="flex items-center justify-end gap-2 border-t border-[var(--border)] px-5 py-4">
+            <div className="flex items-center justify-end gap-2 border-t border-[var(--border)] px-5 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-4">
               <button
                 className="button-secondary"
-                onClick={() => setEditingMerchant(null)}
+                onClick={() => {
+                  setEditingMerchant(null);
+                  setDeleteSlugConfirm("");
+                }}
                 type="button"
               >
                 {fr.common.cancel}
