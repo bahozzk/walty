@@ -86,7 +86,7 @@ export async function POST(request: Request) {
       auth.userClient.rpc("is_platform_admin"),
       auth.userClient.rpc("is_merchant_member", {
         p_merchant_id: card.merchant_id,
-        p_roles: ["owner", "cashier"],
+        p_roles: ["owner"],
       }),
     ]);
 
