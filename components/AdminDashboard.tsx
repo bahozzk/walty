@@ -8,14 +8,23 @@ import {
   CreditCard,
   ExternalLink,
   LayoutDashboard,
+  LifeBuoy,
+  Pencil,
   Search,
   Store,
   Users,
   X,
 } from "lucide-react";
-import { createClient } from "@/lib/supabase/client";
+import {
+  STAMP_ICON_KEYS,
+  STAMP_ICON_MAP,
+  normalizeStampIcon,
+  type StampIconKey,
+} from "@/lib/constants/stamp-icons";
 import { fr } from "@/lib/i18n";
+import { createClient } from "@/lib/supabase/client";
 import { AppShell } from "./AppShell";
+import { ForcePasswordChange } from "./ForcePasswordChange";
 import { StaffAuthCard } from "./StaffAuthCard";
 import {
   ConfirmBar,
@@ -28,7 +37,7 @@ import {
   type PillTone,
 } from "./UiPrimitives";
 
-type AdminTab = "overview" | "merchants" | "customers" | "payments";
+type AdminTab = "overview" | "merchants" | "customers" | "payments" | "support";
 
 interface AdminMerchant {
   id: string;
@@ -36,11 +45,45 @@ interface AdminMerchant {
   name: string;
   category: string | null;
   status: string;
+  logo_url?: string | null;
+  primary_color?: string;
+  accent_color?: string;
+  text_color?: string;
+  stamp_icon?: string | null;
   stamp_target: number;
   reward_title: string;
+  reward_description?: string | null;
+  address?: string | null;
+  city?: string | null;
+  postal_code?: string | null;
+  phone?: string | null;
+  website_url?: string | null;
+  google_review_url?: string | null;
   cards_count: number;
   members_count: number;
   created_at: string;
+}
+
+interface MerchantDraft {
+  id: string;
+  name: string;
+  slug: string;
+  category: string;
+  status: string;
+  logo_url: string;
+  primary_color: string;
+  accent_color: string;
+  text_color: string;
+  stamp_icon: StampIconKey;
+  stamp_target: number;
+  reward_title: string;
+  reward_description: string;
+  address: string;
+  city: string;
+  postal_code: string;
+  phone: string;
+  website_url: string;
+  google_review_url: string;
 }
 
 interface AdminCustomer {
@@ -87,9 +130,45 @@ interface AdminPayment {
   created_at: string;
 }
 
+interface SupportRequestItem {
+  id: string;
+  merchant_id: string | null;
+  merchant_name?: string | null;
+  user_id: string;
+  category: string;
+  subject: string;
+  message: string;
+  status: string;
+  created_at: string;
+}
+
 interface ToastState {
   message: string;
   tone: PillTone;
+}
+
+function toMerchantDraft(merchant: AdminMerchant): MerchantDraft {
+  return {
+    id: merchant.id,
+    name: merchant.name ?? "",
+    slug: merchant.slug ?? "",
+    category: merchant.category ?? "",
+    status: merchant.status ?? "draft",
+    logo_url: merchant.logo_url ?? "",
+    primary_color: merchant.primary_color || "#171717",
+    accent_color: merchant.accent_color || "#0F766E",
+    text_color: merchant.text_color || "#FFFFFF",
+    stamp_icon: normalizeStampIcon(merchant.stamp_icon),
+    stamp_target: merchant.stamp_target ?? 10,
+    reward_title: merchant.reward_title ?? "",
+    reward_description: merchant.reward_description ?? "",
+    address: merchant.address ?? "",
+    city: merchant.city ?? "",
+    postal_code: merchant.postal_code ?? "",
+    phone: merchant.phone ?? "",
+    website_url: merchant.website_url ?? "",
+    google_review_url: merchant.google_review_url ?? "",
+  };
 }
 
 function formatPaymentStatus(status: string): string {
@@ -152,6 +231,47 @@ function getMerchantStatusTone(status: string): PillTone {
   }
 }
 
+function formatSupportCategory(category: string): string {
+  switch (category) {
+    case "branding":
+      return fr.supportRequest.categoryBranding;
+    case "reward":
+      return fr.supportRequest.categoryReward;
+    case "colors":
+      return fr.supportRequest.categoryColors;
+    case "info":
+      return fr.supportRequest.categoryInfo;
+    default:
+      return fr.supportRequest.categoryOther;
+  }
+}
+
+function formatSupportStatus(status: string): string {
+  switch (status) {
+    case "in_progress":
+      return "En cours";
+    case "resolved":
+      return "Résolu";
+    case "closed":
+      return "Fermé";
+    default:
+      return "Ouvert";
+  }
+}
+
+function getSupportStatusTone(status: string): PillTone {
+  switch (status) {
+    case "resolved":
+      return "success";
+    case "in_progress":
+      return "warning";
+    case "closed":
+      return "neutral";
+    default:
+      return "info";
+  }
+}
+
 function formatAmount(cents: number, currency: string): string {
   return new Intl.NumberFormat("fr-FR", {
     style: "currency",
@@ -180,29 +300,33 @@ function isPaymentsMigrationError(status: number, message: string | undefined): 
 export function AdminDashboard() {
   const supabase = useMemo(() => createClient(), []);
   const [sessionToken, setSessionToken] = useState("");
+  const [mustChangePassword, setMustChangePassword] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
-  const [isSigningIn, setIsSigningIn] = useState(false);
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
   const [toast, setToast] = useState<ToastState | null>(null);
   const [isForbidden, setIsForbidden] = useState(false);
   const [activeTab, setActiveTab] = useState<AdminTab>("overview");
 
+  // Merchants & 2-step editor drawer
   const [merchants, setMerchants] = useState<AdminMerchant[]>([]);
-  const [newMerchantSlug, setNewMerchantSlug] = useState("");
+  const [stampIconMissing, setStampIconMissing] = useState(false);
   const [newMerchantName, setNewMerchantName] = useState("");
   const [isCreatingMerchant, setIsCreatingMerchant] = useState(false);
   const [copiedSlug, setCopiedSlug] = useState<string | null>(null);
+  const [editingMerchant, setEditingMerchant] = useState<MerchantDraft | null>(null);
+  const [isSavingMerchant, setIsSavingMerchant] = useState(false);
 
+  // Customers & instant slide-over drawer
   const [customers, setCustomers] = useState<AdminCustomer[]>([]);
   const [customerSearch, setCustomerSearch] = useState("");
   const [selectedCustomer, setSelectedCustomer] = useState<CustomerDetail | null>(null);
+  const [isLoadingCustomerDetail, setIsLoadingCustomerDetail] = useState(false);
   const [editCustomerName, setEditCustomerName] = useState("");
   const [editCustomerEmail, setEditCustomerEmail] = useState("");
   const [editCustomerPhone, setEditCustomerPhone] = useState("");
   const [isSavingCustomer, setIsSavingCustomer] = useState(false);
   const [confirmDeleteCustomerId, setConfirmDeleteCustomerId] = useState<string | null>(null);
 
+  // Payments (kept intact)
   const [payments, setPayments] = useState<AdminPayment[]>([]);
   const [paymentsMissingTable, setPaymentsMissingTable] = useState(false);
   const [paymentMerchantId, setPaymentMerchantId] = useState("");
@@ -214,6 +338,11 @@ export function AdminDashboard() {
   const [paymentPeriodEnd, setPaymentPeriodEnd] = useState("");
   const [isCreatingPayment, setIsCreatingPayment] = useState(false);
 
+  // Support requests
+  const [supportRequests, setSupportRequests] = useState<SupportRequestItem[]>([]);
+  const [supportMissingTable, setSupportMissingTable] = useState(false);
+  const [updatingSupportId, setUpdatingSupportId] = useState<string | null>(null);
+
   const setStatus = useCallback((message: string, tone: PillTone = "info") => {
     if (!message) {
       setToast(null);
@@ -224,11 +353,17 @@ export function AdminDashboard() {
 
   const resetState = useCallback(() => {
     setMerchants([]);
+    setEditingMerchant(null);
+    setStampIconMissing(false);
     setCustomers([]);
     setSelectedCustomer(null);
+    setIsLoadingCustomerDetail(false);
     setPayments([]);
     setPaymentsMissingTable(false);
+    setSupportRequests([]);
+    setSupportMissingTable(false);
     setIsForbidden(false);
+    setMustChangePassword(false);
     setCustomerSearch("");
     setConfirmDeleteCustomerId(null);
   }, []);
@@ -239,11 +374,13 @@ export function AdminDashboard() {
       if (!active) return;
       if (error) setStatus(fr.cashier.authError, "danger");
       setSessionToken(data.session?.access_token ?? "");
+      setMustChangePassword(data.session?.user?.app_metadata?.must_change_password === true);
       setIsLoading(false);
     });
 
     const { data } = supabase.auth.onAuthStateChange((event, session) => {
       setSessionToken(session?.access_token ?? "");
+      setMustChangePassword(session?.user?.app_metadata?.must_change_password === true);
       if (event === "SIGNED_IN" || event === "SIGNED_OUT") {
         setStatus("");
       }
@@ -273,6 +410,7 @@ export function AdminDashboard() {
 
     const payload = (await response.json().catch(() => ({}))) as {
       merchants?: AdminMerchant[];
+      stampIconMissing?: boolean;
       error?: string;
     };
 
@@ -283,6 +421,9 @@ export function AdminDashboard() {
 
     const list = payload.merchants ?? [];
     setMerchants(list);
+    if (typeof payload.stampIconMissing === "boolean") {
+      setStampIconMissing(payload.stampIconMissing);
+    }
     setPaymentMerchantId((current) => current || list[0]?.id || "");
   }, [sessionToken, setStatus]);
 
@@ -348,40 +489,58 @@ export function AdminDashboard() {
     setPayments(payload.payments ?? []);
   }, [sessionToken, setStatus]);
 
-  useEffect(() => {
+  const loadSupportRequests = useCallback(async () => {
     if (!sessionToken) return;
+    const response = await fetch("/api/admin/support", {
+      headers: { Authorization: `Bearer ${sessionToken}` },
+      cache: "no-store",
+    });
+
+    if (response.status === 403) {
+      setIsForbidden(true);
+      return;
+    }
+
+    if (response.status === 404) {
+      setSupportMissingTable(true);
+      setSupportRequests([]);
+      return;
+    }
+
+    const payload = (await response.json().catch(() => ({}))) as {
+      requests?: SupportRequestItem[];
+      migrationMissing?: boolean;
+      error?: string;
+    };
+
+    if (!response.ok) {
+      setSupportMissingTable(true);
+      setSupportRequests([]);
+      return;
+    }
+
+    setSupportMissingTable(Boolean(payload.migrationMissing));
+    setSupportRequests(payload.requests ?? []);
+  }, [sessionToken]);
+
+  useEffect(() => {
+    if (!sessionToken || mustChangePassword) return;
     void loadMerchants();
     void loadCustomers("");
     void loadPayments();
-  }, [loadCustomers, loadMerchants, loadPayments, sessionToken]);
-
-  async function handleSignIn(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setIsSigningIn(true);
-    setStatus("");
-    const { data, error } = await supabase.auth.signInWithPassword({
-      email: email.trim(),
-      password,
-    });
-    if (error) {
-      setStatus(fr.cashier.invalidCredentials, "danger");
-    } else if (data.session?.access_token) {
-      setSessionToken(data.session.access_token);
-      setPassword("");
-    }
-    setIsSigningIn(false);
-  }
+    void loadSupportRequests();
+  }, [loadCustomers, loadMerchants, loadPayments, loadSupportRequests, mustChangePassword, sessionToken]);
 
   async function handleSignOut() {
     resetState();
-    setPassword("");
     const { error } = await supabase.auth.signOut();
     if (error) setStatus(fr.cashier.authError, "danger");
   }
 
+  // Step 1 of 2-step merchant creation: name only -> creates draft -> opens full editor drawer
   async function handleCreateMerchant(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!sessionToken) return;
+    if (!sessionToken || !newMerchantName.trim()) return;
     setIsCreatingMerchant(true);
     setStatus("");
 
@@ -392,23 +551,87 @@ export function AdminDashboard() {
         Authorization: `Bearer ${sessionToken}`,
       },
       body: JSON.stringify({
-        slug: newMerchantSlug.trim().toLowerCase(),
         name: newMerchantName.trim(),
       }),
     });
 
-    const payload = (await response.json().catch(() => ({}))) as { error?: string };
+    const payload = (await response.json().catch(() => ({}))) as {
+      merchant?: AdminMerchant;
+      error?: string;
+    };
     setIsCreatingMerchant(false);
+
+    if (!response.ok || !payload.merchant) {
+      setStatus(payload.error ?? fr.admin.merchantSaveError, "danger");
+      return;
+    }
+
+    setNewMerchantName("");
+    setMerchants((prev) => [payload.merchant!, ...prev]);
+    setPaymentMerchantId((current) => current || payload.merchant!.id);
+    setEditingMerchant(toMerchantDraft(payload.merchant));
+    setStatus(fr.admin.merchantCreated, "success");
+  }
+
+  async function handleSaveMerchantEditor(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!sessionToken || !editingMerchant) return;
+    setIsSavingMerchant(true);
+    setStatus("");
+
+    const response = await fetch("/api/admin/merchants", {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${sessionToken}`,
+      },
+      body: JSON.stringify({
+        id: editingMerchant.id,
+        name: editingMerchant.name.trim(),
+        slug: editingMerchant.slug.trim().toLowerCase(),
+        category: editingMerchant.category.trim() || null,
+        status: editingMerchant.status,
+        logo_url: editingMerchant.logo_url.trim() || null,
+        primary_color: editingMerchant.primary_color,
+        accent_color: editingMerchant.accent_color,
+        text_color: editingMerchant.text_color,
+        stamp_icon: editingMerchant.stamp_icon,
+        stamp_target: Number(editingMerchant.stamp_target) || 10,
+        reward_title: editingMerchant.reward_title.trim(),
+        reward_description: editingMerchant.reward_description.trim() || null,
+        address: editingMerchant.address.trim() || null,
+        city: editingMerchant.city.trim() || null,
+        postal_code: editingMerchant.postal_code.trim() || null,
+        phone: editingMerchant.phone.trim() || null,
+        website_url: editingMerchant.website_url.trim() || null,
+        google_review_url: editingMerchant.google_review_url.trim() || null,
+      }),
+    });
+
+    const payload = (await response.json().catch(() => ({}))) as {
+      merchant?: Partial<AdminMerchant>;
+      stampIconMissing?: boolean;
+      error?: string;
+    };
+    setIsSavingMerchant(false);
+
+    if (typeof payload.stampIconMissing === "boolean") {
+      setStampIconMissing(payload.stampIconMissing);
+    }
 
     if (!response.ok) {
       setStatus(payload.error ?? fr.admin.merchantSaveError, "danger");
       return;
     }
 
-    setNewMerchantSlug("");
-    setNewMerchantName("");
-    setStatus(fr.admin.merchantCreated, "success");
-    await loadMerchants();
+    if (payload.merchant) {
+      setMerchants((prev) =>
+        prev.map((m) => (m.id === editingMerchant.id ? { ...m, ...payload.merchant } : m)),
+      );
+    }
+    setEditingMerchant(null);
+    setStatus(fr.admin.merchantUpdated, "success");
+    void loadMerchants();
   }
 
   async function handleUpdateMerchantStatus(merchantId: string, nextStatus: string) {
@@ -430,8 +653,10 @@ export function AdminDashboard() {
       return;
     }
 
+    setMerchants((prev) =>
+      prev.map((m) => (m.id === merchantId ? { ...m, status: nextStatus } : m)),
+    );
     setStatus(fr.admin.merchantUpdated, "success");
-    await loadMerchants();
   }
 
   async function handleCopySlugLink(slug: string) {
@@ -447,15 +672,36 @@ export function AdminDashboard() {
     }
   }
 
-  async function handleOpenCustomer(customerId: string) {
+  // Instant customer drawer preview: populate summary immediately, fetch details in background
+  async function handleOpenCustomer(customer: AdminCustomer) {
     if (!sessionToken) return;
     setStatus("");
     setConfirmDeleteCustomerId(null);
-    const response = await fetch(`/api/admin/customers/${encodeURIComponent(customerId)}`, {
+
+    setSelectedCustomer({
+      customer: {
+        id: customer.id,
+        display_name: customer.display_name,
+        email: customer.email,
+        phone: customer.phone,
+        locale: customer.locale,
+        last_seen_at: customer.last_seen_at,
+        created_at: customer.created_at,
+      },
+      passkeys_count: 0,
+      cards: [],
+    });
+    setEditCustomerName(customer.display_name ?? "");
+    setEditCustomerEmail(customer.email ?? "");
+    setEditCustomerPhone(customer.phone ?? "");
+    setIsLoadingCustomerDetail(true);
+
+    const response = await fetch(`/api/admin/customers/${encodeURIComponent(customer.id)}`, {
       headers: { Authorization: `Bearer ${sessionToken}` },
       cache: "no-store",
     });
 
+    setIsLoadingCustomerDetail(false);
     const payload = (await response.json().catch(() => ({}))) as CustomerDetail & {
       error?: string;
     };
@@ -506,9 +752,10 @@ export function AdminDashboard() {
     }
 
     setStatus(fr.admin.customerSaved, "success");
+    const existingRow = customers.find((c) => c.id === selectedCustomer.customer.id);
     await Promise.all([
       loadCustomers(customerSearch),
-      handleOpenCustomer(selectedCustomer.customer.id),
+      existingRow ? handleOpenCustomer(existingRow) : Promise.resolve(),
     ]);
   }
 
@@ -608,6 +855,33 @@ export function AdminDashboard() {
     await loadPayments();
   }
 
+  async function handleUpdateSupportStatus(requestId: string, nextStatus: string) {
+    if (!sessionToken) return;
+    setUpdatingSupportId(requestId);
+    setStatus("");
+
+    const response = await fetch("/api/admin/support", {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${sessionToken}`,
+      },
+      body: JSON.stringify({ id: requestId, status: nextStatus }),
+    });
+
+    setUpdatingSupportId(null);
+    const payload = (await response.json().catch(() => ({}))) as { error?: string };
+    if (!response.ok) {
+      setStatus(payload.error ?? fr.supportRequest.error, "danger");
+      return;
+    }
+
+    setSupportRequests((prev) =>
+      prev.map((item) => (item.id === requestId ? { ...item, status: nextStatus } : item)),
+    );
+    setStatus("Statut de la demande mis à jour.", "success");
+  }
+
   if (isLoading) {
     return (
       <AppShell area="admin" subtitle={fr.brand.legalName} title={fr.admin.title}>
@@ -631,18 +905,46 @@ export function AdminDashboard() {
     );
   }
 
+  if (mustChangePassword) {
+    return (
+      <AppShell
+        area="admin"
+        onSignOut={() => void handleSignOut()}
+        subtitle={fr.login.mustChangeSubtitle}
+        title={fr.login.mustChangeTitle}
+      >
+        <ForcePasswordChange
+          onCompleted={() => {
+            setMustChangePassword(false);
+            void supabase.auth.refreshSession();
+          }}
+          onSignOut={() => void handleSignOut()}
+          sessionToken={sessionToken}
+        />
+      </AppShell>
+    );
+  }
+
   const activeMerchantsCount = merchants.filter((m) => m.status === "active").length;
   const totalCardsCount = merchants.reduce((sum, m) => sum + (m.cards_count || 0), 0);
   const totalPaidCents = payments
     .filter((p) => p.status === "paid")
     .reduce((sum, p) => sum + (p.amount_cents || 0), 0);
+  const openSupportCount = supportRequests.filter((r) => r.status === "open").length;
 
   const tabs: { id: AdminTab; label: string; icon: typeof LayoutDashboard }[] = [
     { id: "overview", label: fr.common.overviewTab, icon: LayoutDashboard },
     { id: "merchants", label: fr.admin.tabMerchants, icon: Store },
     { id: "customers", label: fr.admin.tabCustomers, icon: Users },
     { id: "payments", label: fr.admin.tabPayments, icon: CreditCard },
+    { id: "support", label: fr.adminMerchant.supportTab, icon: LifeBuoy },
   ];
+
+  const PreviewIcon = editingMerchant
+    ? STAMP_ICON_MAP[normalizeStampIcon(editingMerchant.stamp_icon)].Icon
+    : STAMP_ICON_MAP.check.Icon;
+  const previewTarget = Math.min(Math.max(editingMerchant?.stamp_target ?? 10, 2), 12);
+  const previewFilled = Math.min(4, Math.max(1, previewTarget - 2));
 
   return (
     <AppShell
@@ -667,7 +969,7 @@ export function AdminDashboard() {
                     key={id}
                     className={`inline-flex min-h-10 shrink-0 items-center gap-2 rounded-xl px-3.5 text-sm font-medium transition ${
                       active
-                        ? "bg-blue-700 text-white dark:bg-blue-600"
+                        ? "bg-[var(--walty-accent)] text-[var(--walty-accent-text)]"
                         : "bg-[var(--surface-muted)] text-[var(--text-muted)] hover:text-[var(--text)]"
                     }`}
                     onClick={() => {
@@ -678,6 +980,17 @@ export function AdminDashboard() {
                   >
                     <Icon aria-hidden="true" size={15} />
                     {label}
+                    {id === "support" && openSupportCount > 0 ? (
+                      <span
+                        className={`rounded-full px-1.5 py-0.5 text-[11px] font-semibold tabular-nums ${
+                          active
+                            ? "bg-black/20 text-current"
+                            : "bg-[var(--walty-accent-soft)] text-[var(--walty-accent)]"
+                        }`}
+                      >
+                        {openSupportCount}
+                      </span>
+                    ) : null}
                   </button>
                 );
               })}
@@ -710,16 +1023,25 @@ export function AdminDashboard() {
                 {paymentsMissingTable ? (
                   <InlineToast message={fr.common.paymentsMigrationMissing} tone="warning" />
                 ) : null}
+                {supportMissingTable ? (
+                  <InlineToast message={fr.supportRequest.migrationMissing} tone="warning" />
+                ) : null}
               </div>
             ) : null}
 
             {/* Merchants Tab */}
             {activeTab === "merchants" ? (
               <div className="space-y-5">
-                <form className="card-surface space-y-4" onSubmit={handleCreateMerchant}>
-                  <h2 className="text-base font-semibold text-[var(--text)]">
-                    {fr.admin.merchantCreateTitle}
-                  </h2>
+                {/* Step 1: Name-only creation -> opens full editor drawer */}
+                <form className="card-surface space-y-3" onSubmit={handleCreateMerchant}>
+                  <div>
+                    <h2 className="text-base font-semibold text-[var(--text)]">
+                      {fr.adminMerchant.createStep1Title}
+                    </h2>
+                    <p className="mt-0.5 text-sm text-[var(--text-muted)]">
+                      {fr.adminMerchant.createStep1Subtitle}
+                    </p>
+                  </div>
                   <div className="flex flex-col gap-3 sm:flex-row">
                     <input
                       className="field-input flex-1"
@@ -728,24 +1050,23 @@ export function AdminDashboard() {
                       required
                       value={newMerchantName}
                     />
-                    <input
-                      className="field-input flex-1"
-                      onChange={(e) => setNewMerchantSlug(e.target.value)}
-                      pattern="^[a-z0-9]+(?:-[a-z0-9]+)*$"
-                      placeholder={fr.admin.merchantSlug}
-                      required
-                      value={newMerchantSlug}
-                    />
                     <button className="button-primary" disabled={isCreatingMerchant} type="submit">
-                      {isCreatingMerchant ? fr.admin.merchantCreating : fr.admin.merchantCreate}
+                      {isCreatingMerchant
+                        ? fr.admin.merchantCreating
+                        : fr.adminMerchant.createStep1Cta}
                     </button>
                   </div>
                 </form>
 
                 <section className="card-surface space-y-4">
-                  <h2 className="text-base font-semibold text-[var(--text)]">
-                    {fr.admin.merchantsTitle}
-                  </h2>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="text-base font-semibold text-[var(--text)]">
+                      {fr.admin.merchantsTitle}
+                    </h2>
+                    <span className="text-xs text-[var(--text-muted)] tabular-nums">
+                      {merchants.length} {fr.admin.tabMerchants.toLocaleLowerCase("fr-FR")}
+                    </span>
+                  </div>
                   {merchants.length === 0 ? (
                     <EmptyState title={fr.admin.merchantEmpty} />
                   ) : (
@@ -764,136 +1085,191 @@ export function AdminDashboard() {
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-[var(--border)]">
-                            {merchants.map((merchant) => (
-                              <tr key={merchant.id}>
-                                <td className="py-3 pr-4 font-semibold text-[var(--text)]">
-                                  {merchant.name}
-                                </td>
-                                <td className="py-3 pr-4 font-mono text-xs text-[var(--text-muted)]">
-                                  /{merchant.slug}
-                                </td>
-                                <td className="tabular-nums py-3 pr-4">{merchant.cards_count}</td>
-                                <td className="tabular-nums py-3 pr-4">{merchant.members_count}</td>
-                                <td className="py-3 pr-4">
-                                  <div className="flex items-center gap-2">
-                                    <StatusPill tone={getMerchantStatusTone(merchant.status)}>
-                                      {formatMerchantStatus(merchant.status)}
-                                    </StatusPill>
-                                    <select
-                                      aria-label={fr.admin.merchantStatus}
-                                      className="field-input min-h-9 py-1 text-xs"
-                                      onChange={(e) =>
-                                        void handleUpdateMerchantStatus(merchant.id, e.target.value)
-                                      }
-                                      value={merchant.status}
-                                    >
-                                      {(["draft", "active", "paused", "archived"] as const).map(
-                                        (s) => (
-                                          <option key={s} value={s}>
-                                            {formatMerchantStatus(s)}
-                                          </option>
-                                        ),
-                                      )}
-                                    </select>
-                                  </div>
-                                </td>
-                                <td className="py-3 text-right">
-                                  <div className="inline-flex items-center gap-1.5">
-                                    <button
-                                      aria-label={fr.common.copyLink}
-                                      className="button-secondary min-h-9 px-2.5 py-1 text-xs"
-                                      onClick={() => void handleCopySlugLink(merchant.slug)}
-                                      type="button"
-                                    >
-                                      {copiedSlug === merchant.slug ? (
-                                        <Check aria-hidden="true" size={14} />
-                                      ) : (
-                                        <Copy aria-hidden="true" size={14} />
-                                      )}
-                                    </button>
-                                    <Link
-                                      aria-label={fr.common.openPage}
-                                      className="button-secondary min-h-9 px-2.5 py-1 text-xs"
-                                      href={`/${merchant.slug}`}
-                                      target="_blank"
-                                    >
-                                      <ExternalLink aria-hidden="true" size={14} />
-                                    </Link>
-                                  </div>
-                                </td>
-                              </tr>
-                            ))}
+                            {merchants.map((merchant) => {
+                              const IconComp =
+                                STAMP_ICON_MAP[normalizeStampIcon(merchant.stamp_icon)].Icon;
+                              return (
+                                <tr key={merchant.id}>
+                                  <td className="py-3 pr-4">
+                                    <div className="flex items-center gap-2.5">
+                                      <span
+                                        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--border)]"
+                                        style={{
+                                          backgroundColor: merchant.accent_color || "#0F766E",
+                                          color: merchant.text_color || "#FFFFFF",
+                                        }}
+                                      >
+                                        <IconComp aria-hidden="true" size={14} />
+                                      </span>
+                                      <span className="font-semibold text-[var(--text)]">
+                                        {merchant.name}
+                                      </span>
+                                    </div>
+                                  </td>
+                                  <td className="py-3 pr-4 font-mono text-xs text-[var(--text-muted)]">
+                                    /{merchant.slug}
+                                  </td>
+                                  <td className="tabular-nums py-3 pr-4">{merchant.cards_count}</td>
+                                  <td className="tabular-nums py-3 pr-4">
+                                    {merchant.members_count}
+                                  </td>
+                                  <td className="py-3 pr-4">
+                                    <div className="flex items-center gap-2">
+                                      <StatusPill tone={getMerchantStatusTone(merchant.status)}>
+                                        {formatMerchantStatus(merchant.status)}
+                                      </StatusPill>
+                                      <select
+                                        aria-label={fr.admin.merchantStatus}
+                                        className="field-input min-h-9 py-1 text-xs"
+                                        onChange={(e) =>
+                                          void handleUpdateMerchantStatus(
+                                            merchant.id,
+                                            e.target.value,
+                                          )
+                                        }
+                                        value={merchant.status}
+                                      >
+                                        {(["draft", "active", "paused", "archived"] as const).map(
+                                          (s) => (
+                                            <option key={s} value={s}>
+                                              {formatMerchantStatus(s)}
+                                            </option>
+                                          ),
+                                        )}
+                                      </select>
+                                    </div>
+                                  </td>
+                                  <td className="py-3 text-right">
+                                    <div className="inline-flex items-center gap-1.5">
+                                      <button
+                                        className="button-secondary min-h-9 px-2.5 py-1 text-xs"
+                                        onClick={() => setEditingMerchant(toMerchantDraft(merchant))}
+                                        type="button"
+                                      >
+                                        <Pencil aria-hidden="true" size={13} />
+                                        {fr.adminMerchant.editButton}
+                                      </button>
+                                      <button
+                                        aria-label={fr.common.copyLink}
+                                        className="button-secondary min-h-9 px-2.5 py-1 text-xs"
+                                        onClick={() => void handleCopySlugLink(merchant.slug)}
+                                        type="button"
+                                      >
+                                        {copiedSlug === merchant.slug ? (
+                                          <Check aria-hidden="true" size={14} />
+                                        ) : (
+                                          <Copy aria-hidden="true" size={14} />
+                                        )}
+                                      </button>
+                                      <Link
+                                        aria-label={fr.common.openPage}
+                                        className="button-secondary min-h-9 px-2.5 py-1 text-xs"
+                                        href={`/${merchant.slug}`}
+                                        target="_blank"
+                                      >
+                                        <ExternalLink aria-hidden="true" size={14} />
+                                      </Link>
+                                    </div>
+                                  </td>
+                                </tr>
+                              );
+                            })}
                           </tbody>
                         </table>
                       </div>
 
                       {/* Mobile Cards */}
                       <ul className="space-y-3 md:hidden">
-                        {merchants.map((merchant) => (
-                          <li key={merchant.id} className="card-elevated space-y-3">
-                            <div className="flex items-start justify-between gap-2">
-                              <div className="min-w-0">
-                                <p className="truncate font-semibold text-[var(--text)]">
-                                  {merchant.name}
-                                </p>
-                                <p className="font-mono text-xs text-[var(--text-muted)]">
-                                  /{merchant.slug}
-                                </p>
+                        {merchants.map((merchant) => {
+                          const IconComp =
+                            STAMP_ICON_MAP[normalizeStampIcon(merchant.stamp_icon)].Icon;
+                          return (
+                            <li key={merchant.id} className="card-elevated space-y-3">
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="flex min-w-0 items-center gap-2.5">
+                                  <span
+                                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--border)]"
+                                    style={{
+                                      backgroundColor: merchant.accent_color || "#0F766E",
+                                      color: merchant.text_color || "#FFFFFF",
+                                    }}
+                                  >
+                                    <IconComp aria-hidden="true" size={14} />
+                                  </span>
+                                  <div className="min-w-0">
+                                    <p className="truncate font-semibold text-[var(--text)]">
+                                      {merchant.name}
+                                    </p>
+                                    <p className="font-mono text-xs text-[var(--text-muted)]">
+                                      /{merchant.slug}
+                                    </p>
+                                  </div>
+                                </div>
+                                <StatusPill tone={getMerchantStatusTone(merchant.status)}>
+                                  {formatMerchantStatus(merchant.status)}
+                                </StatusPill>
                               </div>
-                              <StatusPill tone={getMerchantStatusTone(merchant.status)}>
-                                {formatMerchantStatus(merchant.status)}
-                              </StatusPill>
-                            </div>
-                            <div className="flex flex-wrap gap-4 text-xs text-[var(--text-muted)]">
-                              <span className="tabular-nums">
-                                {fr.admin.merchantCardsCount} :{" "}
-                                <strong className="text-[var(--text)]">
-                                  {merchant.cards_count}
-                                </strong>
-                              </span>
-                              <span className="tabular-nums">
-                                {fr.admin.merchantMembersCount} :{" "}
-                                <strong className="text-[var(--text)]">
-                                  {merchant.members_count}
-                                </strong>
-                              </span>
-                            </div>
-                            <div className="flex flex-wrap items-center gap-2">
-                              <select
-                                aria-label={fr.admin.merchantStatus}
-                                className="field-input min-h-9 flex-1 py-1 text-xs"
-                                onChange={(e) =>
-                                  void handleUpdateMerchantStatus(merchant.id, e.target.value)
-                                }
-                                value={merchant.status}
-                              >
-                                {(["draft", "active", "paused", "archived"] as const).map((s) => (
-                                  <option key={s} value={s}>
-                                    {formatMerchantStatus(s)}
-                                  </option>
-                                ))}
-                              </select>
-                              <button
-                                className="button-secondary min-h-9 px-3 py-1 text-xs"
-                                onClick={() => void handleCopySlugLink(merchant.slug)}
-                                type="button"
-                              >
-                                {copiedSlug === merchant.slug ? (
-                                  <Check aria-hidden="true" size={14} />
-                                ) : (
-                                  <Copy aria-hidden="true" size={14} />
-                                )}
-                              </button>
-                              <Link
-                                className="button-secondary min-h-9 px-3 py-1 text-xs"
-                                href={`/${merchant.slug}`}
-                                target="_blank"
-                              >
-                                <ExternalLink aria-hidden="true" size={14} />
-                              </Link>
-                            </div>
-                          </li>
-                        ))}
+                              <div className="flex flex-wrap gap-4 text-xs text-[var(--text-muted)]">
+                                <span className="tabular-nums">
+                                  {fr.admin.merchantCardsCount} :{" "}
+                                  <strong className="text-[var(--text)]">
+                                    {merchant.cards_count}
+                                  </strong>
+                                </span>
+                                <span className="tabular-nums">
+                                  {fr.admin.merchantMembersCount} :{" "}
+                                  <strong className="text-[var(--text)]">
+                                    {merchant.members_count}
+                                  </strong>
+                                </span>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <select
+                                  aria-label={fr.admin.merchantStatus}
+                                  className="field-input min-h-9 flex-1 py-1 text-xs"
+                                  onChange={(e) =>
+                                    void handleUpdateMerchantStatus(merchant.id, e.target.value)
+                                  }
+                                  value={merchant.status}
+                                >
+                                  {(["draft", "active", "paused", "archived"] as const).map((s) => (
+                                    <option key={s} value={s}>
+                                      {formatMerchantStatus(s)}
+                                    </option>
+                                  ))}
+                                </select>
+                                <button
+                                  className="button-secondary min-h-9 px-3 py-1 text-xs"
+                                  onClick={() => setEditingMerchant(toMerchantDraft(merchant))}
+                                  type="button"
+                                >
+                                  <Pencil aria-hidden="true" size={13} />
+                                  {fr.adminMerchant.editButton}
+                                </button>
+                                <button
+                                  aria-label={fr.common.copyLink}
+                                  className="button-secondary min-h-9 px-3 py-1 text-xs"
+                                  onClick={() => void handleCopySlugLink(merchant.slug)}
+                                  type="button"
+                                >
+                                  {copiedSlug === merchant.slug ? (
+                                    <Check aria-hidden="true" size={14} />
+                                  ) : (
+                                    <Copy aria-hidden="true" size={14} />
+                                  )}
+                                </button>
+                                <Link
+                                  aria-label={fr.common.openPage}
+                                  className="button-secondary min-h-9 px-3 py-1 text-xs"
+                                  href={`/${merchant.slug}`}
+                                  target="_blank"
+                                >
+                                  <ExternalLink aria-hidden="true" size={14} />
+                                </Link>
+                              </div>
+                            </li>
+                          );
+                        })}
                       </ul>
                     </>
                   )}
@@ -954,7 +1330,7 @@ export function AdminDashboard() {
                           </div>
                           <button
                             className="button-secondary min-h-9 py-1 text-xs"
-                            onClick={() => void handleOpenCustomer(customer.id)}
+                            onClick={() => void handleOpenCustomer(customer)}
                             type="button"
                           >
                             {fr.admin.customerDetailTitle}
@@ -964,125 +1340,10 @@ export function AdminDashboard() {
                     </ul>
                   )}
                 </section>
-
-                {selectedCustomer ? (
-                  <section className="card-surface space-y-5">
-                    <div className="flex items-center justify-between gap-3">
-                      <h2 className="text-base font-semibold text-[var(--text)]">
-                        {fr.admin.customerDetailTitle}
-                      </h2>
-                      <button
-                        className="button-secondary min-h-9 px-3 py-1 text-xs"
-                        onClick={() => {
-                          setSelectedCustomer(null);
-                          setConfirmDeleteCustomerId(null);
-                        }}
-                        type="button"
-                      >
-                        <X aria-hidden="true" size={14} />
-                        {fr.admin.customerDetailClose}
-                      </button>
-                    </div>
-
-                    <p className="text-sm text-[var(--text-muted)]">
-                      {fr.admin.customerPasskeysCount} :{" "}
-                      <strong className="tabular-nums text-[var(--text)]">
-                        {selectedCustomer.passkeys_count}
-                      </strong>
-                    </p>
-
-                    {confirmDeleteCustomerId === selectedCustomer.customer.id ? (
-                      <ConfirmBar
-                        confirmLabel={fr.admin.customerDelete}
-                        danger
-                        message={fr.admin.customerDeleteConfirm}
-                        onCancel={() => setConfirmDeleteCustomerId(null)}
-                        onConfirm={() => void handleDeleteCustomer(selectedCustomer.customer.id)}
-                      />
-                    ) : null}
-
-                    <form className="grid gap-4 sm:grid-cols-3" onSubmit={handleSaveCustomer}>
-                      <label className="field-label">
-                        {fr.admin.fieldDisplayName}
-                        <input
-                          className="field-input"
-                          onChange={(e) => setEditCustomerName(e.target.value)}
-                          value={editCustomerName}
-                        />
-                      </label>
-                      <label className="field-label">
-                        {fr.admin.fieldEmail}
-                        <input
-                          className="field-input"
-                          onChange={(e) => setEditCustomerEmail(e.target.value)}
-                          type="email"
-                          value={editCustomerEmail}
-                        />
-                      </label>
-                      <label className="field-label">
-                        {fr.admin.fieldPhone}
-                        <input
-                          className="field-input"
-                          onChange={(e) => setEditCustomerPhone(e.target.value)}
-                          value={editCustomerPhone}
-                        />
-                      </label>
-                      <div className="flex flex-wrap gap-2 sm:col-span-3">
-                        <button
-                          className="button-primary"
-                          disabled={isSavingCustomer}
-                          type="submit"
-                        >
-                          {fr.admin.customerSave}
-                        </button>
-                        <button
-                          className="button-danger"
-                          onClick={() => setConfirmDeleteCustomerId(selectedCustomer.customer.id)}
-                          type="button"
-                        >
-                          {fr.admin.customerDelete}
-                        </button>
-                      </div>
-                    </form>
-
-                    <div className="space-y-2">
-                      <h3 className="text-sm font-semibold text-[var(--text)]">
-                        {fr.admin.customerCardsTitle}
-                      </h3>
-                      {selectedCustomer.cards.length === 0 ? (
-                        <EmptyState title={fr.admin.customerNoCards} />
-                      ) : (
-                        <ul className="divide-y divide-[var(--border)] text-sm">
-                          {selectedCustomer.cards.map((card) => (
-                            <li
-                              key={card.id}
-                              className="flex flex-wrap items-center justify-between gap-2 py-2.5"
-                            >
-                              <span className="font-medium text-[var(--text)]">
-                                {card.merchant_name ?? card.merchant_id.slice(0, 8)}
-                              </span>
-                              <span className="text-xs text-[var(--text-muted)]">
-                                <span className="tabular-nums font-semibold text-[var(--text)]">
-                                  {card.stamps_count}
-                                </span>{" "}
-                                {fr.cashier.stamps} ·{" "}
-                                {card.last_visit_at
-                                  ? `${formatRelativeFr(card.last_visit_at)} (${new Date(
-                                      card.last_visit_at,
-                                    ).toLocaleDateString("fr-FR")})`
-                                  : fr.owner.neverVisited}
-                              </span>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                    </div>
-                  </section>
-                ) : null}
               </div>
             ) : null}
 
-            {/* Payments Tab */}
+            {/* Payments Tab (untouched) */}
             {activeTab === "payments" ? (
               <div className="space-y-5">
                 {paymentsMissingTable ? (
@@ -1270,9 +1531,596 @@ export function AdminDashboard() {
                 </section>
               </div>
             ) : null}
+
+            {/* Support Tab */}
+            {activeTab === "support" ? (
+              <div className="space-y-5">
+                {supportMissingTable ? (
+                  <InlineToast message={fr.supportRequest.migrationMissing} tone="warning" />
+                ) : null}
+
+                <section className="card-surface space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="text-base font-semibold text-[var(--text)]">
+                      {fr.supportRequest.title}
+                    </h2>
+                    <span className="text-xs text-[var(--text-muted)] tabular-nums">
+                      {supportRequests.length}
+                    </span>
+                  </div>
+
+                  {supportRequests.length === 0 ? (
+                    <EmptyState title={fr.supportRequest.empty} />
+                  ) : (
+                    <ul className="space-y-3">
+                      {supportRequests.map((req) => (
+                        <li key={req.id} className="card-elevated space-y-3">
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div className="min-w-0 space-y-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-semibold text-[var(--text)]">
+                                  {req.subject}
+                                </span>
+                                <StatusPill tone={getSupportStatusTone(req.status)}>
+                                  {formatSupportStatus(req.status)}
+                                </StatusPill>
+                                <StatusPill tone="neutral">
+                                  {formatSupportCategory(req.category)}
+                                </StatusPill>
+                              </div>
+                              <p className="text-xs text-[var(--text-muted)]">
+                                {req.merchant_name ??
+                                  merchants.find((m) => m.id === req.merchant_id)?.name ??
+                                  "—"}{" "}
+                                · {formatRelativeFr(req.created_at)}
+                              </p>
+                            </div>
+                            <select
+                              aria-label={fr.admin.paymentStatus}
+                              className="field-input min-h-9 py-1 text-xs"
+                              disabled={updatingSupportId === req.id}
+                              onChange={(e) =>
+                                void handleUpdateSupportStatus(req.id, e.target.value)
+                              }
+                              value={req.status}
+                            >
+                              <option value="open">Ouvert</option>
+                              <option value="in_progress">En cours</option>
+                              <option value="resolved">Résolu</option>
+                              <option value="closed">Fermé</option>
+                            </select>
+                          </div>
+                          <p className="whitespace-pre-wrap text-sm text-[var(--text)]">
+                            {req.message}
+                          </p>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
+              </div>
+            ) : null}
           </>
         )}
       </div>
+
+      {/* Merchant Full Editor Drawer (Step 2 of creation & editing existing merchants) */}
+      {editingMerchant ? (
+        <div
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-xs"
+          role="dialog"
+        >
+          <div className="flex h-full w-full max-w-2xl flex-col border-l border-[var(--border)] bg-[var(--surface)] shadow-2xl">
+            <div className="flex items-center justify-between gap-3 border-b border-[var(--border)] px-5 py-4">
+              <div className="min-w-0">
+                <h2 className="truncate text-base font-semibold text-[var(--text)]">
+                  {fr.adminMerchant.editDrawerTitle}
+                </h2>
+                <p className="truncate font-mono text-xs text-[var(--text-muted)]">
+                  /{editingMerchant.slug || "—"}
+                </p>
+              </div>
+              <button
+                aria-label={fr.common.close}
+                className="button-secondary min-h-9 px-2.5 py-1 text-xs"
+                onClick={() => setEditingMerchant(null)}
+                type="button"
+              >
+                <X aria-hidden="true" size={16} />
+                {fr.common.close}
+              </button>
+            </div>
+
+            <form
+              className="flex-1 space-y-6 overflow-y-auto p-5"
+              id="admin-merchant-editor-form"
+              onSubmit={handleSaveMerchantEditor}
+            >
+              {stampIconMissing ? (
+                <InlineToast message={fr.adminMerchant.stampIconMissingBanner} tone="warning" />
+              ) : null}
+
+              {/* Live Mini Card Preview */}
+              <div className="space-y-2">
+                <p className="text-xs font-medium uppercase tracking-wide text-[var(--text-muted)]">
+                  {fr.common.previewLabel}
+                </p>
+                <div
+                  className="rounded-2xl border border-[var(--border)] p-4 shadow-sm transition-colors"
+                  style={{
+                    backgroundColor: editingMerchant.primary_color,
+                    color: editingMerchant.text_color,
+                  }}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="truncate text-base font-bold">
+                        {editingMerchant.name || fr.admin.merchantName}
+                      </p>
+                      <p className="truncate text-xs opacity-80">
+                        {editingMerchant.reward_title || fr.owner.fieldRewardTitle}
+                      </p>
+                    </div>
+                    <span
+                      className="rounded-full px-2.5 py-0.5 text-xs font-semibold tabular-nums"
+                      style={{
+                        backgroundColor: editingMerchant.accent_color,
+                        color: editingMerchant.text_color,
+                      }}
+                    >
+                      {previewFilled} / {editingMerchant.stamp_target}
+                    </span>
+                  </div>
+                  <div className="mt-4 flex flex-wrap gap-2">
+                    {Array.from({ length: previewTarget }).map((_, idx) => {
+                      const filled = idx < previewFilled;
+                      return (
+                        <span
+                          key={idx}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-full border transition-colors"
+                          style={
+                            filled
+                              ? {
+                                  backgroundColor: editingMerchant.accent_color,
+                                  borderColor: editingMerchant.accent_color,
+                                  color: editingMerchant.text_color,
+                                }
+                              : {
+                                  backgroundColor: "transparent",
+                                  borderColor: "currentColor",
+                                  opacity: 0.35,
+                                }
+                          }
+                        >
+                          {filled ? <PreviewIcon aria-hidden="true" size={14} /> : null}
+                        </span>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {/* Stamp Icon Visual Picker */}
+              <div className="space-y-2">
+                <p className="text-sm font-medium text-[var(--text)]">{fr.stampIcons.label}</p>
+                <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+                  {STAMP_ICON_KEYS.map((key) => {
+                    const { Icon, label } = STAMP_ICON_MAP[key];
+                    const selected = editingMerchant.stamp_icon === key;
+                    return (
+                      <button
+                        key={key}
+                        className={`flex min-h-12 flex-col items-center justify-center gap-1 rounded-xl border p-2 text-xs font-medium transition ${
+                          selected
+                            ? "border-[var(--walty-accent)] bg-[var(--walty-accent-soft)] text-[var(--walty-accent)]"
+                            : "border-[var(--border)] bg-[var(--surface-elevated)] text-[var(--text-muted)] hover:text-[var(--text)]"
+                        }`}
+                        onClick={() =>
+                          setEditingMerchant((prev) =>
+                            prev ? { ...prev, stamp_icon: key } : prev,
+                          )
+                        }
+                        type="button"
+                      >
+                        <Icon aria-hidden="true" size={18} />
+                        <span className="truncate">{label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Identity & Status */}
+              <div className="grid gap-4 sm:grid-cols-2">
+                <label className="field-label">
+                  {fr.owner.fieldName}
+                  <input
+                    className="field-input"
+                    onChange={(e) =>
+                      setEditingMerchant((prev) =>
+                        prev ? { ...prev, name: e.target.value } : prev,
+                      )
+                    }
+                    required
+                    value={editingMerchant.name}
+                  />
+                </label>
+                <label className="field-label">
+                  {fr.admin.merchantSlug}
+                  <input
+                    className="field-input font-mono text-sm"
+                    onChange={(e) =>
+                      setEditingMerchant((prev) =>
+                        prev ? { ...prev, slug: e.target.value } : prev,
+                      )
+                    }
+                    pattern="^[a-z0-9]+(?:-[a-z0-9]+)*$"
+                    required
+                    value={editingMerchant.slug}
+                  />
+                </label>
+                <label className="field-label">
+                  {fr.owner.fieldCategory}
+                  <input
+                    className="field-input"
+                    onChange={(e) =>
+                      setEditingMerchant((prev) =>
+                        prev ? { ...prev, category: e.target.value } : prev,
+                      )
+                    }
+                    value={editingMerchant.category}
+                  />
+                </label>
+                <label className="field-label">
+                  {fr.admin.merchantStatus}
+                  <select
+                    className="field-input"
+                    onChange={(e) =>
+                      setEditingMerchant((prev) =>
+                        prev ? { ...prev, status: e.target.value } : prev,
+                      )
+                    }
+                    value={editingMerchant.status}
+                  >
+                    {(["draft", "active", "paused", "archived"] as const).map((s) => (
+                      <option key={s} value={s}>
+                        {formatMerchantStatus(s)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              {/* Colors */}
+              <div className="grid gap-4 sm:grid-cols-3">
+                {(
+                  [
+                    ["primary_color", fr.owner.fieldPrimaryColor],
+                    ["accent_color", fr.owner.fieldAccentColor],
+                    ["text_color", fr.owner.fieldTextColor],
+                  ] as const
+                ).map(([field, label]) => (
+                  <label key={field} className="field-label">
+                    {label}
+                    <div className="flex items-center gap-2">
+                      <input
+                        className="h-11 w-12 shrink-0 cursor-pointer rounded-lg border border-[var(--border)] bg-transparent p-1"
+                        onChange={(e) =>
+                          setEditingMerchant((prev) =>
+                            prev ? { ...prev, [field]: e.target.value } : prev,
+                          )
+                        }
+                        type="color"
+                        value={editingMerchant[field]}
+                      />
+                      <input
+                        className="field-input min-w-0 flex-1 font-mono text-xs uppercase"
+                        onChange={(e) =>
+                          setEditingMerchant((prev) =>
+                            prev ? { ...prev, [field]: e.target.value } : prev,
+                          )
+                        }
+                        pattern="^#[0-9A-Fa-f]{6}$"
+                        required
+                        value={editingMerchant[field]}
+                      />
+                    </div>
+                  </label>
+                ))}
+              </div>
+
+              {/* Loyalty Program */}
+              <div className="grid gap-4 sm:grid-cols-3">
+                <label className="field-label">
+                  {fr.owner.fieldStampTarget}
+                  <input
+                    className="field-input tabular-nums"
+                    max={50}
+                    min={2}
+                    onChange={(e) =>
+                      setEditingMerchant((prev) =>
+                        prev
+                          ? { ...prev, stamp_target: Number.parseInt(e.target.value, 10) || 10 }
+                          : prev,
+                      )
+                    }
+                    required
+                    type="number"
+                    value={editingMerchant.stamp_target}
+                  />
+                </label>
+                <label className="field-label sm:col-span-2">
+                  {fr.owner.fieldRewardTitle}
+                  <input
+                    className="field-input"
+                    onChange={(e) =>
+                      setEditingMerchant((prev) =>
+                        prev ? { ...prev, reward_title: e.target.value } : prev,
+                      )
+                    }
+                    required
+                    value={editingMerchant.reward_title}
+                  />
+                </label>
+                <label className="field-label sm:col-span-3">
+                  {fr.owner.fieldRewardDescription}
+                  <input
+                    className="field-input"
+                    onChange={(e) =>
+                      setEditingMerchant((prev) =>
+                        prev ? { ...prev, reward_description: e.target.value } : prev,
+                      )
+                    }
+                    value={editingMerchant.reward_description}
+                  />
+                </label>
+              </div>
+
+              {/* Contact & Location */}
+              <div className="grid gap-4 sm:grid-cols-2">
+                <label className="field-label sm:col-span-2">
+                  {fr.owner.fieldAddress}
+                  <input
+                    className="field-input"
+                    onChange={(e) =>
+                      setEditingMerchant((prev) =>
+                        prev ? { ...prev, address: e.target.value } : prev,
+                      )
+                    }
+                    value={editingMerchant.address}
+                  />
+                </label>
+                <label className="field-label">
+                  {fr.owner.fieldCity}
+                  <input
+                    className="field-input"
+                    onChange={(e) =>
+                      setEditingMerchant((prev) =>
+                        prev ? { ...prev, city: e.target.value } : prev,
+                      )
+                    }
+                    value={editingMerchant.city}
+                  />
+                </label>
+                <label className="field-label">
+                  {fr.owner.fieldPostalCode}
+                  <input
+                    className="field-input"
+                    onChange={(e) =>
+                      setEditingMerchant((prev) =>
+                        prev ? { ...prev, postal_code: e.target.value } : prev,
+                      )
+                    }
+                    value={editingMerchant.postal_code}
+                  />
+                </label>
+                <label className="field-label">
+                  {fr.owner.fieldPhone}
+                  <input
+                    className="field-input"
+                    onChange={(e) =>
+                      setEditingMerchant((prev) =>
+                        prev ? { ...prev, phone: e.target.value } : prev,
+                      )
+                    }
+                    value={editingMerchant.phone}
+                  />
+                </label>
+                <label className="field-label">
+                  {fr.owner.fieldLogoUrl}
+                  <input
+                    className="field-input"
+                    onChange={(e) =>
+                      setEditingMerchant((prev) =>
+                        prev ? { ...prev, logo_url: e.target.value } : prev,
+                      )
+                    }
+                    placeholder="https://..."
+                    type="url"
+                    value={editingMerchant.logo_url}
+                  />
+                </label>
+                <label className="field-label">
+                  {fr.owner.fieldWebsiteUrl}
+                  <input
+                    className="field-input"
+                    onChange={(e) =>
+                      setEditingMerchant((prev) =>
+                        prev ? { ...prev, website_url: e.target.value } : prev,
+                      )
+                    }
+                    placeholder="https://..."
+                    type="url"
+                    value={editingMerchant.website_url}
+                  />
+                </label>
+                <label className="field-label">
+                  {fr.owner.fieldGoogleReviewUrl}
+                  <input
+                    className="field-input"
+                    onChange={(e) =>
+                      setEditingMerchant((prev) =>
+                        prev ? { ...prev, google_review_url: e.target.value } : prev,
+                      )
+                    }
+                    placeholder="https://..."
+                    type="url"
+                    value={editingMerchant.google_review_url}
+                  />
+                </label>
+              </div>
+            </form>
+
+            <div className="flex items-center justify-end gap-2 border-t border-[var(--border)] px-5 py-4">
+              <button
+                className="button-secondary"
+                onClick={() => setEditingMerchant(null)}
+                type="button"
+              >
+                {fr.common.cancel}
+              </button>
+              <button
+                className="button-primary"
+                disabled={isSavingMerchant}
+                form="admin-merchant-editor-form"
+                type="submit"
+              >
+                {isSavingMerchant ? fr.adminMerchant.savingChanges : fr.adminMerchant.saveChanges}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Instant Customer Detail Drawer */}
+      {selectedCustomer ? (
+        <div
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-xs"
+          role="dialog"
+        >
+          <div className="flex h-full w-full max-w-lg flex-col border-l border-[var(--border)] bg-[var(--surface)] shadow-2xl">
+            <div className="flex items-center justify-between gap-3 border-b border-[var(--border)] px-5 py-4">
+              <div className="min-w-0">
+                <h2 className="truncate text-base font-semibold text-[var(--text)]">
+                  {selectedCustomer.customer.display_name ||
+                    selectedCustomer.customer.email ||
+                    selectedCustomer.customer.id.slice(0, 8)}
+                </h2>
+                <p className="truncate text-xs text-[var(--text-muted)]">
+                  {selectedCustomer.customer.email ?? fr.admin.customerDetailTitle}
+                </p>
+              </div>
+              <button
+                className="button-secondary min-h-9 px-3 py-1 text-xs"
+                onClick={() => {
+                  setSelectedCustomer(null);
+                  setConfirmDeleteCustomerId(null);
+                }}
+                type="button"
+              >
+                <X aria-hidden="true" size={14} />
+                {fr.admin.customerDetailClose}
+              </button>
+            </div>
+
+            <div className="flex-1 space-y-5 overflow-y-auto p-5">
+              <p className="text-sm text-[var(--text-muted)]">
+                {fr.admin.customerPasskeysCount} :{" "}
+                <strong className="tabular-nums text-[var(--text)]">
+                  {isLoadingCustomerDetail ? "…" : selectedCustomer.passkeys_count}
+                </strong>
+              </p>
+
+              {confirmDeleteCustomerId === selectedCustomer.customer.id ? (
+                <ConfirmBar
+                  confirmLabel={fr.admin.customerDelete}
+                  danger
+                  message={fr.admin.customerDeleteConfirm}
+                  onCancel={() => setConfirmDeleteCustomerId(null)}
+                  onConfirm={() => void handleDeleteCustomer(selectedCustomer.customer.id)}
+                />
+              ) : null}
+
+              <form className="space-y-4" onSubmit={handleSaveCustomer}>
+                <label className="field-label">
+                  {fr.admin.fieldDisplayName}
+                  <input
+                    className="field-input"
+                    onChange={(e) => setEditCustomerName(e.target.value)}
+                    value={editCustomerName}
+                  />
+                </label>
+                <label className="field-label">
+                  {fr.admin.fieldEmail}
+                  <input
+                    className="field-input"
+                    onChange={(e) => setEditCustomerEmail(e.target.value)}
+                    type="email"
+                    value={editCustomerEmail}
+                  />
+                </label>
+                <label className="field-label">
+                  {fr.admin.fieldPhone}
+                  <input
+                    className="field-input"
+                    onChange={(e) => setEditCustomerPhone(e.target.value)}
+                    value={editCustomerPhone}
+                  />
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  <button className="button-primary" disabled={isSavingCustomer} type="submit">
+                    {fr.admin.customerSave}
+                  </button>
+                  <button
+                    className="button-danger"
+                    onClick={() => setConfirmDeleteCustomerId(selectedCustomer.customer.id)}
+                    type="button"
+                  >
+                    {fr.admin.customerDelete}
+                  </button>
+                </div>
+              </form>
+
+              <div className="space-y-2 border-t border-[var(--border)] pt-4">
+                <h3 className="text-sm font-semibold text-[var(--text)]">
+                  {fr.admin.customerCardsTitle}
+                </h3>
+                {isLoadingCustomerDetail ? (
+                  <SkeletonCard lines={2} />
+                ) : selectedCustomer.cards.length === 0 ? (
+                  <EmptyState title={fr.admin.customerNoCards} />
+                ) : (
+                  <ul className="divide-y divide-[var(--border)] text-sm">
+                    {selectedCustomer.cards.map((card) => (
+                      <li
+                        key={card.id}
+                        className="flex flex-wrap items-center justify-between gap-2 py-2.5"
+                      >
+                        <span className="font-medium text-[var(--text)]">
+                          {card.merchant_name ?? card.merchant_id.slice(0, 8)}
+                        </span>
+                        <span className="text-xs text-[var(--text-muted)]">
+                          <span className="tabular-nums font-semibold text-[var(--text)]">
+                            {card.stamps_count}
+                          </span>{" "}
+                          {fr.cashier.stamps} ·{" "}
+                          {card.last_visit_at
+                            ? `${formatRelativeFr(card.last_visit_at)} (${new Date(
+                                card.last_visit_at,
+                              ).toLocaleDateString("fr-FR")})`
+                            : fr.owner.neverVisited}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </AppShell>
   );
 }
