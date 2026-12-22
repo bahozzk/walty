@@ -1,43 +1,158 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 :root {
-  --background: #f7f8fc;
-  --foreground: #17213a;
+  --bg: #f6f7fb;
+  --background: var(--bg);
+  --surface: #ffffff;
+  --surface-elevated: #ffffff;
+  --surface-muted: #f1f5f9;
+  --border: #e2e8f0;
+  --text: #0f172a;
+  --foreground: var(--text);
+  --text-muted: #475569;
+  --merchant-primary: #2563eb;
+  --merchant-accent: #f59e0b;
+  --merchant-text: #ffffff;
+  --success: #059669;
+  --success-bg: #ecfdf5;
+  --warning: #b45309;
+  --warning-bg: #fffbeb;
+  --danger: #dc2626;
+  --danger-bg: #fef2f2;
+  --ring: #3b82f6;
+  color-scheme: light;
+}
+
+.dark {
+  --bg: #0b1120;
+  --background: var(--bg);
+  --surface: #111a2e;
+  --surface-elevated: #17223a;
+  --surface-muted: #1e293b;
+  --border: #26344f;
+  --text: #f1f5f9;
+  --foreground: var(--text);
+  --text-muted: #94a3b8;
+  --merchant-primary: #3b82f6;
+  --merchant-accent: #fbbf24;
+  --merchant-text: #ffffff;
+  --success: #34d399;
+  --success-bg: rgba(16, 185, 129, 0.14);
+  --warning: #fbbf24;
+  --warning-bg: rgba(245, 158, 11, 0.14);
+  --danger: #f87171;
+  --danger-bg: rgba(239, 68, 68, 0.14);
+  --ring: #60a5fa;
+  color-scheme: dark;
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
+  --color-background: var(--bg);
+  --color-foreground: var(--text);
+  --color-surface: var(--surface);
+  --color-surface-elevated: var(--surface-elevated);
+  --color-border: var(--border);
+  --color-muted: var(--text-muted);
 }
 
+html,
 body {
-  background: var(--background);
-  color: var(--foreground);
+  background: var(--bg);
+  color: var(--text);
   font-family: Arial, Helvetica, sans-serif;
+  transition: background-color 180ms ease, color 180ms ease;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
 @layer components {
   .card-surface {
-    @apply rounded-3xl border border-slate-100 bg-white p-6 shadow-sm;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    color: var(--text);
+    @apply rounded-3xl p-5 shadow-sm transition-colors sm:p-6;
+  }
+
+  .card-elevated {
+    background: var(--surface-elevated);
+    border: 1px solid var(--border);
+    color: var(--text);
+    @apply rounded-2xl p-4 shadow-sm transition-colors;
   }
 
   .field-label {
-    @apply flex flex-col gap-2 text-sm font-medium text-slate-700;
+    color: var(--text);
+    @apply flex flex-col gap-1.5 text-sm font-medium;
   }
 
   .field-input {
-    @apply min-h-12 rounded-xl border border-slate-200 bg-white px-4 text-base text-slate-900 outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-100;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    color: var(--text);
+    @apply min-h-11 rounded-xl px-3.5 text-base outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/20 dark:placeholder:text-slate-500;
   }
 
   .button-primary {
-    @apply inline-flex min-h-11 items-center justify-center rounded-xl bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-60;
+    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-800 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-blue-500/30 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-blue-600 dark:hover:bg-blue-500;
   }
 
   .button-secondary {
-    @apply inline-flex min-h-11 items-center justify-center rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    color: var(--text);
+    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-blue-500/20 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-slate-800;
   }
 
   .button-danger {
-    @apply inline-flex min-h-11 items-center justify-center rounded-xl border border-red-200 bg-white px-4 py-2.5 text-sm font-semibold text-red-700 transition hover:bg-red-50;
+    border: 1px solid rgba(220, 38, 38, 0.35);
+    color: var(--danger);
+    background: var(--surface);
+    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition hover:bg-red-50 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-red-500/20 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-red-950/40;
+  }
+
+  .button-ghost {
+    color: var(--text-muted);
+    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm font-medium transition hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-blue-500/20 dark:hover:bg-slate-800 dark:hover:text-slate-100;
+  }
+
+  .qr-safe-box {
+    @apply inline-flex items-center justify-center rounded-2xl bg-white p-4 text-black shadow-sm ring-1 ring-slate-200;
+  }
+}
+
+/* Printable counter QR poster utility */
+.print-only {
+  display: none;
+}
+
+@media print {
+  html,
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  .print-poster {
+    border: 2px solid #0f172a !important;
+    border-radius: 24px !important;
+    padding: 36px !important;
+    margin: 0 auto !important;
+    max-width: 148mm !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    box-shadow: none !important;
+    page-break-inside: avoid;
   }
 }
