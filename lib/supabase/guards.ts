@@ -27,12 +27,17 @@ export function noStoreJson(body: unknown, status = 200): NextResponse {
 }
 
 async function resolveIsPlatformAdmin(auth: AuthenticatedStaff): Promise<boolean | null> {
-  const { data, error } = await auth.userClient.rpc("is_platform_admin");
+  const { data, error } = await auth.admin
+    .from("profiles")
+    .select("is_platform_admin")
+    .eq("id", auth.userId)
+    .maybeSingle();
+
   if (error) {
     console.error("Unable to verify platform admin status.", error);
     return null;
   }
-  return Boolean(data);
+  return Boolean(data?.is_platform_admin);
 }
 
 /**
