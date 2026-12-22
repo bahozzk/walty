@@ -3,48 +3,74 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --bg: #f6f7fb;
+  /* Neutral Charcoal & Off-White Palette (Light Mode) */
+  --bg: #f5f5f4;
   --background: var(--bg);
   --surface: #ffffff;
   --surface-elevated: #ffffff;
-  --surface-muted: #f1f5f9;
-  --border: #e2e8f0;
-  --text: #0f172a;
+  --surface-muted: #ececeb;
+  --border: #e5e5e5;
+  --text: #171717;
   --foreground: var(--text);
-  --text-muted: #475569;
-  --merchant-primary: #2563eb;
-  --merchant-accent: #f59e0b;
+  --text-muted: #525252;
+
+  /* Brand Accent Hierarchy */
+  --walty-accent: #0f766e;
+  --walty-accent-hover: #115e59;
+  --walty-accent-text: #ffffff;
+  --walty-accent-soft: rgba(15, 118, 110, 0.1);
+
+  /* Merchant Accent Tokens (override per merchant on /pro, /owner, /[slug], /card/[token]) */
+  --merchant-primary: #171717;
+  --merchant-accent: #0f766e;
   --merchant-text: #ffffff;
-  --success: #059669;
+
+  /* Semantic Status Tokens (>=4.5:1 contrast) */
+  --success: #047857;
   --success-bg: #ecfdf5;
   --warning: #b45309;
   --warning-bg: #fffbeb;
-  --danger: #dc2626;
+  --danger: #b91c1c;
   --danger-bg: #fef2f2;
-  --ring: #3b82f6;
+  --info: #1d4ed8;
+  --info-bg: #eff6ff;
+  --ring: #0f766e;
   color-scheme: light;
 }
 
 .dark {
-  --bg: #0b1120;
+  /* Neutral Deep Charcoal Palette (Dark Mode) */
+  --bg: #121212;
   --background: var(--bg);
-  --surface: #111a2e;
-  --surface-elevated: #17223a;
-  --surface-muted: #1e293b;
-  --border: #26344f;
-  --text: #f1f5f9;
+  --surface: #1c1c1c;
+  --surface-elevated: #262626;
+  --surface-muted: #262626;
+  --border: #333333;
+  --text: #f5f5f5;
   --foreground: var(--text);
-  --text-muted: #94a3b8;
-  --merchant-primary: #3b82f6;
-  --merchant-accent: #fbbf24;
-  --merchant-text: #ffffff;
+  --text-muted: #a3a3a3;
+
+  /* Brand Accent Hierarchy (Dark Mode) */
+  --walty-accent: #14b8a6;
+  --walty-accent-hover: #2dd4bf;
+  --walty-accent-text: #0a0a0a;
+  --walty-accent-soft: rgba(20, 184, 166, 0.16);
+
+  /* Merchant Accent Tokens */
+  --merchant-primary: #f5f5f5;
+  --merchant-accent: #14b8a6;
+  --merchant-text: #121212;
+
+  /* Semantic Status Tokens (>=4.5:1 contrast on #1C1C1C) */
   --success: #34d399;
-  --success-bg: rgba(16, 185, 129, 0.14);
+  --success-bg: rgba(16, 185, 129, 0.16);
   --warning: #fbbf24;
-  --warning-bg: rgba(245, 158, 11, 0.14);
+  --warning-bg: rgba(245, 158, 11, 0.16);
   --danger: #f87171;
-  --danger-bg: rgba(239, 68, 68, 0.14);
-  --ring: #60a5fa;
+  --danger-bg: rgba(239, 68, 68, 0.16);
+  --info: #93c5fd;
+  --info-bg: rgba(59, 130, 246, 0.16);
+  --ring: #2dd4bf;
   color-scheme: dark;
 }
 
@@ -55,6 +81,7 @@
   --color-surface-elevated: var(--surface-elevated);
   --color-border: var(--border);
   --color-muted: var(--text-muted);
+  --color-accent: var(--walty-accent);
 }
 
 html,
@@ -90,37 +117,46 @@ body {
   }
 
   .field-input {
-    background: var(--surface);
+    background: var(--surface-elevated);
     border: 1px solid var(--border);
     color: var(--text);
-    @apply min-h-11 rounded-xl px-3.5 text-base outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/20 dark:placeholder:text-slate-500;
+    @apply min-h-11 rounded-xl px-3.5 text-base outline-none transition placeholder:text-neutral-500 focus:border-[var(--walty-accent)] focus:ring-4 focus:ring-[var(--walty-accent-soft)] dark:placeholder:text-neutral-400;
   }
 
   .button-primary {
-    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-800 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-blue-500/30 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-blue-600 dark:hover:bg-blue-500;
+    background: var(--walty-accent);
+    color: var(--walty-accent-text);
+    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[var(--walty-accent-soft)] disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .button-merchant {
+    background: var(--merchant-primary);
+    color: var(--merchant-text);
+    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[var(--walty-accent-soft)] disabled:cursor-not-allowed disabled:opacity-50;
   }
 
   .button-secondary {
-    background: var(--surface);
+    background: var(--surface-elevated);
     border: 1px solid var(--border);
     color: var(--text);
-    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-blue-500/20 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-slate-800;
+    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition hover:bg-[var(--surface-muted)] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[var(--walty-accent-soft)] disabled:cursor-not-allowed disabled:opacity-50;
   }
 
   .button-danger {
-    border: 1px solid rgba(220, 38, 38, 0.35);
+    border: 1px solid rgba(185, 28, 28, 0.4);
     color: var(--danger);
-    background: var(--surface);
-    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition hover:bg-red-50 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-red-500/20 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-red-950/40;
+    background: var(--surface-elevated);
+    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition hover:bg-[var(--danger-bg)] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-red-500/20 disabled:cursor-not-allowed disabled:opacity-50;
   }
 
   .button-ghost {
     color: var(--text-muted);
-    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm font-medium transition hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-blue-500/20 dark:hover:bg-slate-800 dark:hover:text-slate-100;
+    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm font-medium transition hover:bg-[var(--surface-muted)] hover:text-[var(--text)] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[var(--walty-accent-soft)];
   }
 
+  /* QR container MUST remain pure white with black foreground in ALL themes */
   .qr-safe-box {
-    @apply inline-flex items-center justify-center rounded-2xl bg-white p-4 text-black shadow-sm ring-1 ring-slate-200;
+    @apply inline-flex items-center justify-center rounded-2xl bg-white p-4 text-black shadow-sm ring-1 ring-neutral-200;
   }
 }
 
@@ -145,13 +181,13 @@ body {
   }
 
   .print-poster {
-    border: 2px solid #0f172a !important;
+    border: 2px solid #171717 !important;
     border-radius: 24px !important;
     padding: 36px !important;
     margin: 0 auto !important;
     max-width: 148mm !important;
     background: #ffffff !important;
-    color: #0f172a !important;
+    color: #171717 !important;
     box-shadow: none !important;
     page-break-inside: avoid;
   }
