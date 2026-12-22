@@ -4,10 +4,20 @@ import { QRCodeSVG } from "qrcode.react";
 import { getAppUrl } from "@/lib/config/env";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { fr } from "@/lib/i18n";
-import { PasskeyButton } from "@/components/PasskeyButton";
+import { WalletActionButton } from "@/components/WalletActionButton";
+import { CardAccountManager } from "@/components/CardAccountManager";
 
 interface LoyaltyCardPageProps {
   params: Promise<{ token: string }>;
+}
+
+interface StampEventRow {
+  event_type: string;
+  stamps_delta: number;
+  rewards_delta: number;
+  stamps_after: number;
+  rewards_after: number;
+  created_at: string;
 }
 
 export default function LoyaltyCardPage({ params }: LoyaltyCardPageProps) {
@@ -38,6 +48,36 @@ function getSafeBaseUrl(): string {
   }
 }
 
+function formatEventLabel(event: StampEventRow): string {
+  if (event.event_type === "card_created") return fr.card.historyCardCreated;
+  if (event.rewards_delta > 0) return fr.card.historyRewardEarned;
+  if (event.rewards_delta < 0) return fr.card.historyRewardRedeemed;
+  if (event.stamps_delta > 0) {
+    const template =
+      event.stamps_delta === 1 ? fr.card.historyStampAdded : fr.card.historyStampsAdded;
+    return template.replace("{count}", String(event.stamps_delta));
+  }
+  if (event.stamps_delta < 0) {
+    const template =
+      event.stamps_delta === -1 ? fr.card.historyStampRemoved : fr.card.historyStampsRemoved;
+    return template.replace("{count}", String(event.stamps_delta));
+  }
+  return fr.card.historyUpdated;
+}
+
+function formatEventDate(iso: string): string {
+  try {
+    return new Intl.DateTimeFormat("fr-FR", {
+      day: "2-digit",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(new Date(iso));
+  } catch {
+    return "";
+  }
+}
+
 async function LoyaltyCardContent({ params }: LoyaltyCardPageProps) {
   const { token } = await params;
   if (!tokenRegex.test(token)) notFound();
@@ -46,7 +86,7 @@ async function LoyaltyCardContent({ params }: LoyaltyCardPageProps) {
   const { data: card, error } = await admin
     .from("loyalty_cards")
     .select(
-      "token, stamps_count, rewards_available, rewards_redeemed, customer_id, merchants(name, primary_color, stamp_target, reward_title)",
+      "id, token, google_wallet_object_id, stamps_count, rewards_available, rewards_redeemed, customer_id, merchants(slug, name, primary_color, stamp_target, reward_title)",
     )
     .eq("token", token)
     .eq("status", "active")
@@ -60,29 +100,37 @@ async function LoyaltyCardContent({ params }: LoyaltyCardPageProps) {
   const merchant = Array.isArray(card.merchants) ? card.merchants[0] : card.merchants;
   if (!merchant) notFound();
 
-  let displayName = "";
-  let hasPasskey = false;
-  if (card.customer_id) {
-    const [
-      { data: customer, error: customerError },
-      { count: passkeyCount, error: passkeyError },
-    ] = await Promise.all([
-      admin.from("customers").select("display_name").eq("id", card.customer_id).maybeSingle(),
-      admin
-        .from("passkey_credentials")
-        .select("id", { count: "exact", head: true })
-        .eq("customer_id", card.customer_id),
-    ]);
+  const [historyResult, customerResult, passkeyResult] = await Promise.all([
+    admin
+      .from("stamp_events")
+      .select("event_type, stamps_delta, rewards_delta, stamps_after, rewards_after, created_at")
+      .eq("card_id", card.id)
+      .order("created_at", { ascending: false })
+      .limit(10),
+    card.customer_id
+      ? admin.from("customers").select("display_name").eq("id", card.customer_id).maybeSingle()
+      : Promise.resolve({ data: null, error: null }),
+    card.customer_id
+      ? admin
+          .from("passkey_credentials")
+          .select("id", { count: "exact", head: true })
+          .eq("customer_id", card.customer_id)
+      : Promise.resolve({ count: 0, error: null }),
+  ]);
 
-    if (customerError) {
-      throw new Error(`Unable to load customer display name: ${customerError.message}`);
-    }
-    if (passkeyError) {
-      throw new Error(`Unable to check passkey status: ${passkeyError.message}`);
-    }
-    displayName = customer?.display_name ?? "";
-    hasPasskey = (passkeyCount ?? 0) > 0;
+  if (historyResult.error) {
+    throw new Error(`Unable to load stamp history: ${historyResult.error.message}`);
   }
+  if (customerResult.error) {
+    throw new Error(`Unable to load customer display name: ${customerResult.error.message}`);
+  }
+  if (passkeyResult.error) {
+    throw new Error(`Unable to check passkey status: ${passkeyResult.error.message}`);
+  }
+
+  const displayName = customerResult.data?.display_name ?? "";
+  const hasPasskey = (passkeyResult.count ?? 0) > 0;
+  const events: StampEventRow[] = historyResult.data ?? [];
 
   const brandColor = getSafeBrandColor(merchant.primary_color);
   const remaining = Math.max(merchant.stamp_target - card.stamps_count, 0);
@@ -95,17 +143,25 @@ async function LoyaltyCardContent({ params }: LoyaltyCardPageProps) {
         style={{ borderTop: `8px solid ${brandColor}` }}
       >
         <div className="p-7 text-center">
-          <p className="text-sm font-semibold uppercase tracking-[0.16em]" style={{ color: brandColor }}>
+          <p
+            className="text-sm font-semibold uppercase tracking-[0.16em]"
+            style={{ color: brandColor }}
+          >
             {fr.card.eyebrow}
           </p>
           <h1 className="mt-2 text-3xl font-semibold">{merchant.name}</h1>
-          <p className="mt-1 text-slate-600">{displayName}</p>
-          <div className="mx-auto mt-7 grid max-w-xs grid-cols-5 gap-3" aria-label={`${card.stamps_count} / ${merchant.stamp_target} ${fr.card.stamps}`}>
+          {displayName ? <p className="mt-1 text-slate-600">{displayName}</p> : null}
+          <div
+            className="mx-auto mt-7 grid max-w-xs grid-cols-5 gap-3"
+            aria-label={`${card.stamps_count} / ${merchant.stamp_target} ${fr.card.stamps}`}
+          >
             {Array.from({ length: merchant.stamp_target }, (_, index) => (
               <span
                 key={index}
                 className={`flex aspect-square items-center justify-center rounded-full text-sm font-semibold ${
-                  index < card.stamps_count ? "text-white" : "border-2 border-dashed border-slate-200 text-slate-300"
+                  index < card.stamps_count
+                    ? "text-white"
+                    : "border-2 border-dashed border-slate-200 text-slate-300"
                 }`}
                 style={index < card.stamps_count ? { backgroundColor: brandColor } : undefined}
               >
@@ -137,19 +193,50 @@ async function LoyaltyCardContent({ params }: LoyaltyCardPageProps) {
           </div>
           <p className="mt-3 text-sm text-slate-500">{fr.card.scan}</p>
         </div>
+
+        {/* Device-aware Wallet / PWA action */}
+        <div className="border-t border-slate-100 bg-slate-50/70 p-5">
+          <WalletActionButton
+            merchantSlug={merchant.slug}
+            cardToken={card.token}
+            hasGoogleWallet={Boolean(card.google_wallet_object_id)}
+          />
+        </div>
+
+        {/* Passkey CTA / Authenticated Account Management */}
         <div className="border-t border-slate-100 bg-slate-50 p-5">
-          <PasskeyButton
+          <CardAccountManager
             cardToken={card.token}
             displayName={displayName || undefined}
             hasPasskey={hasPasskey}
           />
         </div>
-        <div className="border-t border-slate-100 bg-slate-50 p-5">
-          <h2 className="font-semibold">{fr.card.addToHomeTitle}</h2>
-          <p className="mt-1 text-sm leading-6 text-slate-600">{fr.card.addToHome}</p>
+
+        {/* Recent visit / stamp history */}
+        <div className="border-t border-slate-100 bg-white p-5">
+          <h2 className="text-sm font-semibold text-slate-900">{fr.card.historyTitle}</h2>
+          {events.length === 0 ? (
+            <p className="mt-2 text-sm text-slate-500">{fr.card.historyEmpty}</p>
+          ) : (
+            <ul className="mt-3 divide-y divide-slate-100">
+              {events.map((event, index) => (
+                <li
+                  key={`${event.created_at}-${event.event_type}-${index}`}
+                  className="flex items-center justify-between gap-3 py-2 text-sm"
+                >
+                  <span className="font-medium text-slate-800">{formatEventLabel(event)}</span>
+                  <span className="shrink-0 text-xs text-slate-500">
+                    {formatEventDate(event.created_at)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       </section>
-      <p className="mt-5 text-center text-xs text-slate-400">{fr.brand.name} · {merchant.reward_title}</p>
+      <p className="mt-5 text-center text-xs text-slate-400">
+        {fr.brand.name} · {merchant.reward_title}
+      </p>
     </main>
   );
 }
