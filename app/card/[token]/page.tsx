@@ -61,17 +61,27 @@ async function LoyaltyCardContent({ params }: LoyaltyCardPageProps) {
   if (!merchant) notFound();
 
   let displayName = "";
+  let hasPasskey = false;
   if (card.customer_id) {
-    const { data: customer, error: customerError } = await admin
-      .from("customers")
-      .select("display_name")
-      .eq("id", card.customer_id)
-      .maybeSingle();
+    const [
+      { data: customer, error: customerError },
+      { count: passkeyCount, error: passkeyError },
+    ] = await Promise.all([
+      admin.from("customers").select("display_name").eq("id", card.customer_id).maybeSingle(),
+      admin
+        .from("passkey_credentials")
+        .select("id", { count: "exact", head: true })
+        .eq("customer_id", card.customer_id),
+    ]);
 
     if (customerError) {
       throw new Error(`Unable to load customer display name: ${customerError.message}`);
     }
+    if (passkeyError) {
+      throw new Error(`Unable to check passkey status: ${passkeyError.message}`);
+    }
     displayName = customer?.display_name ?? "";
+    hasPasskey = (passkeyCount ?? 0) > 0;
   }
 
   const brandColor = getSafeBrandColor(merchant.primary_color);
@@ -131,7 +141,7 @@ async function LoyaltyCardContent({ params }: LoyaltyCardPageProps) {
           <PasskeyButton
             cardToken={card.token}
             displayName={displayName || undefined}
-            isLinked={Boolean(card.customer_id)}
+            hasPasskey={hasPasskey}
           />
         </div>
         <div className="border-t border-slate-100 bg-slate-50 p-5">

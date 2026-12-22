@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import { notFound } from "next/navigation";
 import { CustomerRegistrationForm } from "@/components/CustomerRegistrationForm";
+import { PasskeySignInButton } from "@/components/PasskeyButton";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { fr } from "@/lib/i18n";
 
@@ -33,7 +34,7 @@ async function MerchantRegistrationContent({ params }: MerchantRegistrationPageP
   const admin = createAdminClient();
   const { data: merchant, error } = await admin
     .from("merchants")
-    .select("slug, name, primary_color")
+    .select("id, slug, name, primary_color")
     .eq("slug", slug)
     .eq("status", "active")
     .maybeSingle();
@@ -58,6 +59,9 @@ async function MerchantRegistrationContent({ params }: MerchantRegistrationPageP
           <p className="mt-3 text-slate-600">{fr.registration.description}</p>
         </div>
         <CustomerRegistrationForm slug={merchant.slug} />
+        <div className="border-t border-slate-100 pt-5">
+          <PasskeySignInButton merchantId={merchant.id} />
+        </div>
         <p className="text-center text-xs text-slate-400">{fr.brand.legalName}</p>
       </section>
     </main>

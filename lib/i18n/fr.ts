@@ -48,9 +48,12 @@ const fr = {
   passkey: {
     title: "Retrouver ma carte",
     description: "Enregistrez votre carte avec une clé d’accès pour la retrouver facilement sur cet appareil.",
+    addForCard: "Ajouter une clé d’accès pour ne pas perdre votre carte",
     linkCard: "Enregistrer avec une clé d’accès",
     linking: "Enregistrement…",
     linked: "Carte enregistrée avec votre clé d’accès.",
+    cardSaved: "Votre carte est protégée par une clé d’accès.",
+    alreadyHaveAccount: "Vous avez déjà un compte ?",
     signIn: "Se connecter avec une clé d’accès",
     signingIn: "Connexion…",
     signedInAs: "Connecté en tant que {name}",

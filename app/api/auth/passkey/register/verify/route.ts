@@ -1,7 +1,11 @@
 import { verifyRegistrationResponse, type RegistrationResponseJSON } from "@simplewebauthn/server";
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { attachCustomerSessionCookie, createCustomerSession } from "@/lib/auth/customer-session";
+import {
+  attachCustomerSessionCookie,
+  createCustomerSession,
+  getCustomerSession,
+} from "@/lib/auth/customer-session";
 import {
   consumeWebAuthnChallenge,
   encodePublicKey,
@@ -98,6 +102,22 @@ export async function POST(request: Request) {
   let customerDisplayName: string | null = metadata.displayName ?? null;
 
   if (customerId) {
+    const session = await getCustomerSession();
+    if (!session || session.customerId !== customerId) {
+      const { count: passkeyCount, error: passkeyCountError } = await admin
+        .from("passkey_credentials")
+        .select("id", { count: "exact", head: true })
+        .eq("customer_id", customerId);
+
+      if (passkeyCountError) {
+        console.error("Unable to check existing passkeys during verification.", passkeyCountError);
+        return NextResponse.json({ error: "Unable to verify loyalty card." }, { status: 500 });
+      }
+      if ((passkeyCount ?? 0) > 0) {
+        return NextResponse.json({ error: "Card is already linked to another account." }, { status: 403 });
+      }
+    }
+
     const { data: existingCustomer, error: customerError } = await admin
       .from("customers")
       .update({ last_seen_at: nowIso })
