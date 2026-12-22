@@ -27,7 +27,7 @@ export default function LoyaltyCardPage({ params }: LoyaltyCardPageProps) {
   return (
     <Suspense
       fallback={
-        <main className="mx-auto flex min-h-screen w-full max-w-lg flex-col justify-center px-4 py-8">
+        <main className="mx-auto flex min-h-[100dvh] w-full max-w-lg flex-col justify-center px-4 py-8">
           <section className="card-surface h-[36rem] animate-pulse" aria-hidden="true" />
         </main>
       }
@@ -197,7 +197,7 @@ async function LoyaltyCardContent({ params }: LoyaltyCardPageProps) {
   const baseUrl = getSafeBaseUrl();
 
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-lg flex-col px-4 py-6 sm:py-10">
+    <main className="mx-auto flex min-h-[100dvh] w-full max-w-lg flex-col px-4 py-6 sm:py-10">
       <div className="mb-4 flex items-center justify-between">
         <span className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--text-muted)]">
           {fr.brand.name}

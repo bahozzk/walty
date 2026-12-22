@@ -768,7 +768,7 @@ export function OwnerDashboard() {
                 ) : null}
               </div>
 
-              <nav aria-label={fr.owner.title} className="flex gap-1.5 overflow-x-auto pb-1">
+              <nav aria-label={fr.owner.title} className="tab-strip pb-1">
                 {tabs.map(({ id, label, icon: Icon }) => {
                   const active = activeTab === id;
                   return (

@@ -4,8 +4,8 @@ import { fr } from "@/lib/i18n";
 
 export default function SupportPage() {
   return (
-    <main className="mx-auto min-h-screen w-full max-w-3xl px-6 py-10 sm:px-10">
-      <Link className="inline-flex items-center gap-2 text-sm font-medium text-blue-700" href="/">
+    <main className="mx-auto min-h-[100dvh] w-full max-w-3xl px-4 py-8 sm:px-6 sm:py-10">
+      <Link className="inline-flex items-center gap-2 text-sm font-medium text-[var(--walty-accent)] hover:opacity-80" href="/">
         <ArrowLeft aria-hidden="true" size={16} />{fr.brand.name}
       </Link>
       <section className="mt-12">

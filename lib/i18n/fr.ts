@@ -638,6 +638,15 @@ const fr = {
     stampIconMissingBanner:
       "La colonne stamp_icon n’est pas encore présente en base : les autres champs seront enregistrés normalement.",
     supportTab: "Support",
+    deleteSectionTitle: "Zone dangereuse",
+    deleteWarning:
+      "Cette action supprime définitivement le commerce, ses cartes de fidélité, ses tampons, son équipe et ses paiements associés.",
+    deleteConfirmLabel: "Saisissez le slug « {slug} » pour confirmer la suppression",
+    deleteButton: "Supprimer le commerce",
+    deleting: "Suppression…",
+    deleted: "Commerce supprimé.",
+    deleteError: "Impossible de supprimer le commerce.",
+    refresh: "Actualiser",
   },
 } as const;
 

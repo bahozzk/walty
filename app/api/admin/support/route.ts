@@ -21,12 +21,8 @@ interface SupportRequestRow {
   created_at: string;
 }
 
-function isMissingSupportTable(message: string | undefined): boolean {
-  const hay = (message ?? "").toLowerCase();
-  return (
-    hay.includes("support_requests") &&
-    (hay.includes("does not exist") || hay.includes("schema cache") || hay.includes("pgrst205"))
-  );
+function isMissingSupportTable(error: { code?: string | null }): boolean {
+  return error.code === "42P01" || error.code === "PGRST205";
 }
 
 export async function GET(request: Request) {
@@ -44,10 +40,10 @@ export async function GET(request: Request) {
     .limit(100);
 
   if (error) {
-    if (isMissingSupportTable(error.message)) {
+    if (isMissingSupportTable(error)) {
       return noStoreJson({ requests: [], migrationMissing: true }, 200);
     }
-    console.error("Unable to load support requests for admin.", error);
+    console.error("Unable to load support requests for admin.", { code: error.code, error });
     return noStoreJson({ error: fr.supportRequest.error }, 500);
   }
 
@@ -96,13 +92,13 @@ export async function PATCH(request: Request) {
     .maybeSingle();
 
   if (error) {
-    if (isMissingSupportTable(error.message)) {
+    if (isMissingSupportTable(error)) {
       return noStoreJson(
         { error: fr.supportRequest.migrationMissing, migrationMissing: true },
         503,
       );
     }
-    console.error("Unable to update support request.", error);
+    console.error("Unable to update support request.", { code: error.code, error });
     return noStoreJson({ error: fr.supportRequest.error }, 500);
   }
 
