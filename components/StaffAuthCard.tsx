@@ -1,14 +1,15 @@
 "use client";
 
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { Building2, ChevronDown, Fingerprint, Lock, Mail } from "lucide-react";
+import { Lock, Mail } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { fr } from "@/lib/i18n";
 import { InlineToast, type PillTone } from "./UiPrimitives";
 
 interface StaffAuthCardProps {
-  subtitle: string;
-  nextPath: "/pro" | "/owner" | "/admin";
+  title?: string;
+  subtitle?: string;
+  nextPath?: "/pro" | "/owner" | "/admin" | "/login";
   onSignedIn?: (accessToken: string) => void;
 }
 
@@ -17,9 +18,7 @@ interface ToastState {
   tone: PillTone;
 }
 
-const isStaffPasskeyFlagEnabled = process.env.NEXT_PUBLIC_ENABLE_STAFF_PASSKEY === "true";
-
-function buildCallbackUrl(nextPath: "/pro" | "/owner" | "/admin"): string {
+function buildCallbackUrl(nextPath: string): string {
   const configured = process.env.NEXT_PUBLIC_APP_URL?.trim();
   const origin = configured
     ? configured.replace(/\/+$/, "")
@@ -29,15 +28,18 @@ function buildCallbackUrl(nextPath: "/pro" | "/owner" | "/admin"): string {
   return `${origin}/auth/callback?next=${encodeURIComponent(nextPath)}`;
 }
 
-export function StaffAuthCard({ subtitle, nextPath, onSignedIn }: StaffAuthCardProps) {
+export function StaffAuthCard({
+  title = fr.login.title,
+  subtitle = fr.login.subtitle,
+  nextPath = "/login",
+  onSignedIn,
+}: StaffAuthCardProps) {
   const supabase = useMemo(() => createClient(), []);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [ssoOpen, setSsoOpen] = useState(false);
-  const [ssoDomain, setSsoDomain] = useState("");
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
-  const [isSsoLoading, setIsSsoLoading] = useState(false);
+  const [isResetting, setIsResetting] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
 
   useEffect(() => {
@@ -58,7 +60,10 @@ export function StaffAuthCard({ subtitle, nextPath, onSignedIn }: StaffAuthCardP
     });
     if (error) {
       setToast({ message: fr.cashier.invalidCredentials, tone: "danger" });
-    } else if (data.session?.access_token) {
+      setIsSigningIn(false);
+      return;
+    }
+    if (data.session?.access_token) {
       setPassword("");
       onSignedIn?.(data.session.access_token);
     }
@@ -85,37 +90,36 @@ export function StaffAuthCard({ subtitle, nextPath, onSignedIn }: StaffAuthCardP
     }
   }
 
-  async function handleSsoSignIn(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const cleanedDomain = ssoDomain.trim().toLowerCase();
-    if (!cleanedDomain) return;
-    setIsSsoLoading(true);
+  async function handleForgotPassword() {
+    const cleanedEmail = email.trim();
+    if (!cleanedEmail) {
+      setToast({ message: fr.login.resetEnterEmail, tone: "warning" });
+      return;
+    }
+    setIsResetting(true);
     setToast(null);
     try {
-      const { data, error } = await supabase.auth.signInWithSSO({
-        domain: cleanedDomain,
-        options: {
-          redirectTo: buildCallbackUrl(nextPath),
-        },
+      const { error } = await supabase.auth.resetPasswordForEmail(cleanedEmail, {
+        redirectTo: buildCallbackUrl("/login"),
       });
-      if (error || !data?.url) {
-        setToast({ message: fr.staffAuth.ssoError, tone: "warning" });
-        setIsSsoLoading(false);
-        return;
+      if (error) {
+        setToast({ message: fr.login.resetError, tone: "warning" });
+      } else {
+        setToast({ message: fr.login.resetSent, tone: "success" });
       }
-      window.location.assign(data.url);
     } catch {
-      setToast({ message: fr.staffAuth.ssoError, tone: "warning" });
-      setIsSsoLoading(false);
+      setToast({ message: fr.login.resetError, tone: "warning" });
+    } finally {
+      setIsResetting(false);
     }
   }
 
-  const busy = isSigningIn || isGoogleLoading || isSsoLoading;
+  const busy = isSigningIn || isGoogleLoading || isResetting;
 
   return (
     <div className="card-surface mx-auto max-w-md space-y-5">
       <div>
-        <h2 className="text-xl font-semibold text-[var(--text)]">{fr.cashier.signInTitle}</h2>
+        <h2 className="text-xl font-bold tracking-tight text-[var(--text)]">{title}</h2>
         <p className="mt-1 text-sm text-[var(--text-muted)]">{subtitle}</p>
       </div>
 
@@ -164,7 +168,7 @@ export function StaffAuthCard({ subtitle, nextPath, onSignedIn }: StaffAuthCardP
         <div className="flex-1 border-t border-[var(--border)]" />
       </div>
 
-      {/* Email / Password (reliable default fallback) */}
+      {/* Email / Password */}
       <form className="space-y-4" onSubmit={handlePasswordSignIn}>
         <label className="field-label">
           {fr.cashier.email}
@@ -185,79 +189,41 @@ export function StaffAuthCard({ subtitle, nextPath, onSignedIn }: StaffAuthCardP
             />
           </div>
         </label>
-        <label className="field-label">
-          {fr.cashier.password}
-          <div className="relative">
-            <Lock
-              aria-hidden="true"
-              className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)]"
-              size={16}
-            />
-            <input
-              autoComplete="current-password"
-              className="field-input w-full pl-10"
+        <div className="space-y-1.5">
+          <label className="field-label">
+            {fr.cashier.password}
+            <div className="relative">
+              <Lock
+                aria-hidden="true"
+                className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)]"
+                size={16}
+              />
+              <input
+                autoComplete="current-password"
+                className="field-input w-full pl-10"
+                disabled={busy}
+                onChange={(event) => setPassword(event.target.value)}
+                required
+                type="password"
+                value={password}
+              />
+            </div>
+          </label>
+          <div className="flex justify-end">
+            <button
+              className="text-xs font-medium text-[var(--text-muted)] underline-offset-2 transition hover:text-[var(--text)] hover:underline disabled:opacity-50"
               disabled={busy}
-              onChange={(event) => setPassword(event.target.value)}
-              required
-              type="password"
-              value={password}
-            />
+              onClick={() => void handleForgotPassword()}
+              type="button"
+            >
+              {isResetting ? fr.login.resetSending : fr.login.forgotPassword}
+            </button>
           </div>
-        </label>
+        </div>
         <button className="button-primary w-full" disabled={busy} type="submit">
           {isSigningIn ? fr.cashier.signingIn : fr.cashier.signInPassword}
         </button>
       </form>
-
-      {/* Collapsible Enterprise SSO */}
-      <div className="border-t border-[var(--border)] pt-4">
-        <button
-          aria-expanded={ssoOpen}
-          className="flex w-full items-center justify-between gap-2 text-sm font-medium text-[var(--text-muted)] transition hover:text-[var(--text)]"
-          onClick={() => setSsoOpen((open) => !open)}
-          type="button"
-        >
-          <span className="inline-flex items-center gap-2">
-            <Building2 aria-hidden="true" size={15} />
-            {fr.staffAuth.ssoToggle}
-          </span>
-          <ChevronDown
-            aria-hidden="true"
-            className={`transition-transform ${ssoOpen ? "rotate-180" : ""}`}
-            size={16}
-          />
-        </button>
-        {ssoOpen ? (
-          <form className="mt-3 space-y-3" onSubmit={handleSsoSignIn}>
-            <label className="field-label">
-              {fr.staffAuth.ssoDomainLabel}
-              <input
-                className="field-input"
-                disabled={busy}
-                onChange={(event) => setSsoDomain(event.target.value)}
-                placeholder={fr.staffAuth.ssoDomainPlaceholder}
-                required
-                type="text"
-                value={ssoDomain}
-              />
-            </label>
-            <button className="button-secondary w-full" disabled={busy} type="submit">
-              {isSsoLoading ? fr.staffAuth.ssoStarting : fr.staffAuth.ssoButton}
-            </button>
-          </form>
-        ) : null}
-      </div>
-
-      {/* Staff Passkey Readiness Block (strictly gated by feature flag, never bypasses Supabase Auth) */}
-      {isStaffPasskeyFlagEnabled ? (
-        <div className="rounded-2xl border border-dashed border-[var(--border)] bg-[var(--surface-muted)] p-4 text-xs text-[var(--text-muted)]">
-          <div className="flex items-center gap-2 font-semibold text-[var(--text)]">
-            <Fingerprint aria-hidden="true" size={15} />
-            <span>{fr.staffAuth.passkeyTitle}</span>
-          </div>
-          <p className="mt-1.5 leading-5">{fr.staffAuth.passkeyNotReady}</p>
-        </div>
-      ) : null}
     </div>
   );
 }

@@ -54,18 +54,21 @@ export async function requireOwnerOrAdmin(
     return { ok: false, response: noStoreJson({ error: fr.cashier.loginRequired }, 401) };
   }
 
-  const isPlatformAdmin = await resolveIsPlatformAdmin(auth);
+  const [isPlatformAdmin, membershipResult] = await Promise.all([
+    resolveIsPlatformAdmin(auth),
+    auth.userClient
+      .from("merchant_members")
+      .select("merchant_id")
+      .eq("user_id", auth.userId)
+      .eq("is_active", true)
+      .eq("role", "owner"),
+  ]);
+
   if (isPlatformAdmin === null) {
     return { ok: false, response: noStoreJson({ error: fr.cashier.permissionCheckError }, 500) };
   }
 
-  const { data: memberships, error: membershipError } = await auth.userClient
-    .from("merchant_members")
-    .select("merchant_id")
-    .eq("user_id", auth.userId)
-    .eq("is_active", true)
-    .eq("role", "owner");
-
+  const { data: memberships, error: membershipError } = membershipResult;
   if (membershipError) {
     console.error("Unable to load owner memberships.", membershipError);
     return { ok: false, response: noStoreJson({ error: fr.cashier.permissionCheckError }, 500) };

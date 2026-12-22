@@ -373,12 +373,17 @@ export function CardAccountManager({
     return (
       <div className="space-y-3">
         <div>
-          <h2 className="font-semibold text-slate-900">{fr.passkey.title}</h2>
-          <p className="mt-1 text-sm leading-6 text-slate-600">{fr.passkey.description}</p>
+          <h2 className="font-semibold text-[var(--text)]">{fr.passkey.title}</h2>
+          <p className="mt-1 text-sm leading-6 text-[var(--text-muted)]">
+            {fr.passkey.description}
+          </p>
         </div>
 
         {!supported ? (
-          <p className="rounded-lg bg-slate-100 px-3 py-2 text-sm text-slate-700" role="status">
+          <p
+            className="rounded-lg bg-[var(--surface-muted)] px-3 py-2 text-sm text-[var(--text)]"
+            role="status"
+          >
             {fr.passkey.unsupported}
           </p>
         ) : (
@@ -394,7 +399,7 @@ export function CardAccountManager({
         )}
 
         {authMessage ? (
-          <p className="text-sm text-slate-700" role="status">
+          <p className="text-sm text-[var(--text)]" role="status">
             {authMessage}
           </p>
         ) : null}
@@ -406,18 +411,21 @@ export function CardAccountManager({
   if (!isOwnerSession) {
     return (
       <div className="space-y-2.5">
-        <div className="flex items-center gap-2 text-sm font-medium text-emerald-700">
+        <div className="flex items-center gap-2 text-sm font-medium text-[var(--success)]">
           <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
           <span>{fr.passkey.cardSaved}</span>
         </div>
 
         {!supported ? (
-          <p className="rounded-lg bg-slate-100 px-3 py-2 text-sm text-slate-700" role="status">
+          <p
+            className="rounded-lg bg-[var(--surface-muted)] px-3 py-2 text-sm text-[var(--text)]"
+            role="status"
+          >
             {fr.passkey.unsupported}
           </p>
         ) : (
           <button
-            className="text-sm font-medium text-slate-700 underline underline-offset-4 hover:text-slate-900 disabled:opacity-50"
+            className="text-sm font-medium text-[var(--text)] underline underline-offset-4 hover:text-[var(--walty-accent)] disabled:opacity-50"
             disabled={authBusy}
             onClick={() => void handleUnlockWithPasskey()}
             type="button"
@@ -427,7 +435,7 @@ export function CardAccountManager({
         )}
 
         {authMessage ? (
-          <p className="text-sm text-slate-700" role="status">
+          <p className="text-sm text-[var(--text)]" role="status">
             {authMessage}
           </p>
         ) : null}
@@ -445,14 +453,14 @@ export function CardAccountManager({
         type="button"
       >
         <div>
-          <h2 className="flex items-center gap-2 font-semibold text-slate-900">
-            <ShieldCheck className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+          <h2 className="flex items-center gap-2 font-semibold text-[var(--text)]">
+            <ShieldCheck className="h-4 w-4 text-[var(--success)]" aria-hidden="true" />
             {fr.account.title}
           </h2>
-          <p className="mt-0.5 text-xs text-slate-500">{fr.account.subtitle}</p>
+          <p className="mt-0.5 text-xs text-[var(--text-muted)]">{fr.account.subtitle}</p>
         </div>
         <ChevronDown
-          className={`h-4 w-4 shrink-0 text-slate-500 transition-transform ${
+          className={`h-4 w-4 shrink-0 text-[var(--text-muted)] transition-transform ${
             panelOpen ? "rotate-180" : ""
           }`}
           aria-hidden="true"
@@ -460,11 +468,11 @@ export function CardAccountManager({
       </button>
 
       {panelOpen ? (
-        <div className="space-y-5 rounded-xl border border-slate-200 bg-white p-4">
+        <div className="space-y-5 rounded-xl border border-[var(--border)] bg-[var(--surface-elevated)] p-4">
           {/* Email binding section */}
           <form className="space-y-2.5" onSubmit={handleSaveEmail}>
-            <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-800">
-              <Mail className="h-4 w-4 text-slate-500" aria-hidden="true" />
+            <div className="flex items-center gap-1.5 text-sm font-semibold text-[var(--text)]">
+              <Mail className="h-4 w-4 text-[var(--text-muted)]" aria-hidden="true" />
               <label htmlFor="customer-account-email">{fr.account.emailTitle}</label>
             </div>
             <input
@@ -477,7 +485,7 @@ export function CardAccountManager({
               value={emailInput}
               onChange={(e) => setEmailInput(e.target.value)}
             />
-            <p className="text-xs leading-5 text-slate-500">{fr.account.emailHint}</p>
+            <p className="text-xs leading-5 text-[var(--text-muted)]">{fr.account.emailHint}</p>
             <div className="flex flex-wrap gap-2">
               <button
                 className="button-secondary text-sm"
@@ -488,7 +496,7 @@ export function CardAccountManager({
               </button>
               {savedEmail ? (
                 <button
-                  className="text-xs font-medium text-red-700 underline underline-offset-2 hover:text-red-900 disabled:opacity-50"
+                  className="text-xs font-medium text-[var(--danger)] underline underline-offset-2 hover:opacity-80 disabled:opacity-50"
                   disabled={emailBusy}
                   onClick={() => void handleRemoveEmail()}
                   type="button"
@@ -500,7 +508,7 @@ export function CardAccountManager({
             {emailMessage ? (
               <p
                 className={`text-xs font-medium ${
-                  emailMessage.isError ? "text-red-700" : "text-emerald-700"
+                  emailMessage.isError ? "text-[var(--danger)]" : "text-[var(--success)]"
                 }`}
                 role="status"
               >
@@ -510,14 +518,14 @@ export function CardAccountManager({
           </form>
 
           {/* Passkeys management section */}
-          <div className="space-y-3 border-t border-slate-100 pt-4">
-            <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-800">
-              <KeyRound className="h-4 w-4 text-slate-500" aria-hidden="true" />
+          <div className="space-y-3 border-t border-[var(--border)] pt-4">
+            <div className="flex items-center gap-1.5 text-sm font-semibold text-[var(--text)]">
+              <KeyRound className="h-4 w-4 text-[var(--text-muted)]" aria-hidden="true" />
               <h3>{fr.account.passkeysTitle}</h3>
             </div>
 
             {credentials.length === 0 ? (
-              <p className="text-xs text-slate-500">{fr.account.passkeysEmpty}</p>
+              <p className="text-xs text-[var(--text-muted)]">{fr.account.passkeysEmpty}</p>
             ) : (
               <ul className="space-y-2">
                 {credentials.map((cred) => {
@@ -532,14 +540,14 @@ export function CardAccountManager({
                   return (
                     <li
                       key={cred.id}
-                      className="rounded-lg border border-slate-100 bg-slate-50 p-3 text-sm"
+                      className="rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-3 text-sm"
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
-                          <p className="font-medium text-slate-800">
+                          <p className="font-medium text-[var(--text)]">
                             {cred.friendly_name || fr.account.passkeysDefaultName}
                           </p>
-                          <p className="mt-0.5 text-xs text-slate-500">
+                          <p className="mt-0.5 text-xs text-[var(--text-muted)]">
                             {deviceLabel} ·{" "}
                             {cred.last_used_at
                               ? fr.account.passkeysLastUsed.replace(
@@ -551,7 +559,7 @@ export function CardAccountManager({
                         </div>
                         {!isConfirming ? (
                           <button
-                            className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-red-700 hover:text-red-900 disabled:opacity-50"
+                            className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-[var(--danger)] hover:opacity-80 disabled:opacity-50"
                             disabled={passkeyBusy !== null}
                             onClick={() => setConfirmDeleteId(cred.id)}
                             type="button"
@@ -563,9 +571,9 @@ export function CardAccountManager({
                       </div>
 
                       {isConfirming ? (
-                        <div className="mt-2.5 space-y-2 border-t border-slate-200 pt-2.5">
+                        <div className="mt-2.5 space-y-2 border-t border-[var(--border)] pt-2.5">
                           {isLast ? (
-                            <p className="text-xs leading-5 text-amber-800">
+                            <p className="text-xs leading-5 text-[var(--warning)]">
                               {fr.account.passkeysConfirmLastWarning}
                             </p>
                           ) : null}
@@ -581,7 +589,7 @@ export function CardAccountManager({
                                 : fr.account.passkeysConfirmDelete}
                             </button>
                             <button
-                              className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                              className="rounded-lg border border-[var(--border)] bg-[var(--surface-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--text)] hover:bg-[var(--surface-muted)]"
                               disabled={isDeleting}
                               onClick={() => setConfirmDeleteId(null)}
                               type="button"
@@ -612,7 +620,7 @@ export function CardAccountManager({
             {passkeyMessage ? (
               <p
                 className={`text-xs font-medium ${
-                  passkeyMessage.isError ? "text-red-700" : "text-emerald-700"
+                  passkeyMessage.isError ? "text-[var(--danger)]" : "text-[var(--success)]"
                 }`}
                 role="status"
               >
@@ -622,9 +630,9 @@ export function CardAccountManager({
           </div>
 
           {/* Sign out */}
-          <div className="border-t border-slate-100 pt-3 text-right">
+          <div className="border-t border-[var(--border)] pt-3 text-right">
             <button
-              className="text-xs font-medium text-slate-600 underline underline-offset-2 hover:text-slate-900 disabled:opacity-50"
+              className="text-xs font-medium text-[var(--text-muted)] underline underline-offset-2 hover:text-[var(--text)] disabled:opacity-50"
               disabled={authBusy}
               onClick={() => void handleSignOut()}
               type="button"
@@ -636,7 +644,7 @@ export function CardAccountManager({
       ) : null}
 
       {authMessage ? (
-        <p className="text-sm text-slate-700" role="status">
+        <p className="text-sm text-[var(--text)]" role="status">
           {authMessage}
         </p>
       ) : null}
