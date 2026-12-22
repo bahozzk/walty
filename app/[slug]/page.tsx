@@ -28,13 +28,14 @@ export default function MerchantRegistrationPage({ params }: MerchantRegistratio
 
 async function MerchantRegistrationContent({ params }: MerchantRegistrationPageProps) {
   const { slug } = await params;
-  if (!/^[a-z0-9-]{2,80}$/.test(slug)) notFound();
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) || slug.length < 2 || slug.length > 80) notFound();
 
   const admin = createAdminClient();
   const { data: merchant, error } = await admin
     .from("merchants")
-    .select("slug, business_name, brand_color")
+    .select("slug, name, primary_color")
     .eq("slug", slug)
+    .eq("status", "active")
     .maybeSingle();
 
   if (error) {
@@ -42,7 +43,7 @@ async function MerchantRegistrationContent({ params }: MerchantRegistrationPageP
   }
   if (!merchant) notFound();
 
-  const brandColor = getSafeBrandColor(merchant.brand_color);
+  const brandColor = getSafeBrandColor(merchant.primary_color);
 
   return (
     <main className="flex min-h-screen items-center justify-center px-5 py-10">
@@ -52,7 +53,7 @@ async function MerchantRegistrationContent({ params }: MerchantRegistrationPageP
             {fr.registration.eyebrow} · {fr.brand.name}
           </p>
           <h1 className="mt-3 text-3xl font-semibold tracking-tight">
-            {fr.registration.title.replace("{businessName}", merchant.business_name)}
+            {fr.registration.title.replace("{businessName}", merchant.name)}
           </h1>
           <p className="mt-3 text-slate-600">{fr.registration.description}</p>
         </div>
