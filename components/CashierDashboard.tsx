@@ -4,8 +4,10 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import {
   Camera,
   CameraOff,
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
   Gift,
   Minus,
   Plus,
@@ -15,7 +17,8 @@ import {
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { fr } from "@/lib/i18n";
-import { AppShell } from "./AppShell";
+import { AppShell, type StaffRole } from "./AppShell";
+import { ForcePasswordChange } from "./ForcePasswordChange";
 import { QrScannerLoader } from "./QrScannerLoader";
 import { StaffAuthCard } from "./StaffAuthCard";
 import {
@@ -57,7 +60,7 @@ interface ToastState {
 }
 
 const tokenRegex = /^[a-z0-9_-]{8,128}$/i;
-const searchDebounceMs = 250;
+const searchDebounceMs = 200;
 
 function replaceCardInList(cards: LoyaltyCard[], updated: LoyaltyCard): LoyaltyCard[] {
   return cards.map((card) => (card.id === updated.id ? updated : card));
@@ -87,14 +90,20 @@ function triggerHaptic(pattern: number | number[] = 40) {
   }
 }
 
+function getPublicBaseUrl(): string {
+  const configured = process.env.NEXT_PUBLIC_APP_URL?.trim();
+  if (configured) return configured.replace(/\/+$/, "");
+  if (typeof window !== "undefined") return window.location.origin;
+  return "";
+}
+
 export function CashierDashboard() {
   const supabase = useMemo(() => createClient(), []);
   const [sessionToken, setSessionToken] = useState("");
+  const [staffRole, setStaffRole] = useState<StaffRole>("cashier");
+  const [mustChangePassword, setMustChangePassword] = useState(false);
   const [merchantsById, setMerchantsById] = useState<Record<string, MerchantSummary>>({});
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
   const [isLoading, setIsLoading] = useState(true);
-  const [isSigningIn, setIsSigningIn] = useState(false);
   const [isSearching, setIsSearching] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
   const [pendingAction, setPendingAction] = useState<CashierAction | null>(null);
@@ -106,7 +115,10 @@ export function CashierDashboard() {
   const [showDuplicateWarning, setShowDuplicateWarning] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [hidActive, setHidActive] = useState(false);
+  const [copiedCardLink, setCopiedCardLink] = useState(false);
 
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const searchAbortRef = useRef<AbortController | null>(null);
   const searchSeqRef = useRef(0);
   const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scanInFlightRef = useRef(false);
@@ -129,6 +141,8 @@ export function CashierDashboard() {
       clearTimeout(searchTimerRef.current);
       searchTimerRef.current = null;
     }
+    searchAbortRef.current?.abort();
+    searchAbortRef.current = null;
     searchSeqRef.current += 1;
     setSelectedCard(null);
     setResults([]);
@@ -139,10 +153,12 @@ export function CashierDashboard() {
     setShowDuplicateWarning(false);
     setConfirmDeleteOpen(false);
     setScannerOpen(false);
+    setMustChangePassword(false);
+    setStaffRole("cashier");
   }, []);
 
   const fetchMerchantCards = useCallback(
-    async (params: { q?: string; token?: string }) => {
+    async (params: { q?: string; token?: string }, signal?: AbortSignal) => {
       const searchParams = new URLSearchParams();
       if (params.q) searchParams.set("q", params.q);
       if (params.token) searchParams.set("token", params.token);
@@ -153,6 +169,7 @@ export function CashierDashboard() {
           Authorization: `Bearer ${sessionToken}`,
         },
         cache: "no-store",
+        signal,
       });
 
       const payload = (await response.json().catch(() => ({}))) as {
@@ -212,11 +229,24 @@ export function CashierDashboard() {
 
   useEffect(() => {
     if (!sessionToken) return;
-
     let active = true;
-    void fetchMerchantCards({}).then(({ merchants }) => {
-      if (!active || merchants.length === 0) return;
-      mergeMerchants(merchants);
+
+    void Promise.all([
+      fetch("/api/auth/staff/me", {
+        headers: { Authorization: `Bearer ${sessionToken}` },
+        cache: "no-store",
+      }).then((r) => (r.ok ? r.json() : null)),
+      fetchMerchantCards({}),
+    ]).then(([me, initialCards]) => {
+      if (!active) return;
+      if (me && typeof me === "object") {
+        const info = me as { role?: StaffRole; mustChangePassword?: boolean };
+        if (info.role) setStaffRole(info.role);
+        setMustChangePassword(Boolean(info.mustChangePassword));
+      }
+      if (initialCards.merchants.length > 0) {
+        mergeMerchants(initialCards.merchants);
+      }
     });
 
     return () => {
@@ -227,13 +257,16 @@ export function CashierDashboard() {
   useEffect(() => {
     return () => {
       if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+      searchAbortRef.current?.abort();
     };
   }, []);
 
   const searchCards = useCallback(
-    async (term: string) => {
+    async (term: string, openTopResult = false) => {
       const cleanedTerm = term.trim().slice(0, 80);
       const requestSeq = ++searchSeqRef.current;
+
+      searchAbortRef.current?.abort();
 
       if (!cleanedTerm || !sessionToken) {
         setResults([]);
@@ -242,23 +275,42 @@ export function CashierDashboard() {
         return;
       }
 
+      const controller = new AbortController();
+      searchAbortRef.current = controller;
       setIsSearching(true);
-      const { merchants, cards, error } = await fetchMerchantCards({ q: cleanedTerm });
 
-      if (requestSeq !== searchSeqRef.current) return;
+      try {
+        const { merchants, cards, error } = await fetchMerchantCards(
+          { q: cleanedTerm },
+          controller.signal,
+        );
 
-      setIsSearching(false);
-      setHasSearched(true);
+        if (requestSeq !== searchSeqRef.current || controller.signal.aborted) return;
 
-      if (error) {
-        setResults([]);
-        setStatus(error, "danger");
-        return;
+        setIsSearching(false);
+        setHasSearched(true);
+
+        if (error) {
+          setResults([]);
+          setStatus(error, "danger");
+          return;
+        }
+
+        mergeMerchants(merchants);
+        setStatus("");
+        setResults(cards);
+        if (openTopResult && cards.length > 0) {
+          setSelectedCard(cards[0]);
+          setShowDuplicateWarning(false);
+          setConfirmDeleteOpen(false);
+          triggerHaptic(30);
+        }
+      } catch (err) {
+        if ((err as { name?: string })?.name === "AbortError") return;
+        if (requestSeq !== searchSeqRef.current) return;
+        setIsSearching(false);
+        setStatus(fr.cashier.searchError, "danger");
       }
-
-      mergeMerchants(merchants);
-      setStatus("");
-      setResults(cards);
     },
     [fetchMerchantCards, mergeMerchants, setStatus, sessionToken],
   );
@@ -270,6 +322,7 @@ export function CashierDashboard() {
 
       const normalized = value.trim();
       if (!normalized) {
+        searchAbortRef.current?.abort();
         searchSeqRef.current += 1;
         setResults([]);
         setHasSearched(false);
@@ -285,35 +338,24 @@ export function CashierDashboard() {
     [searchCards],
   );
 
-  async function handleSignIn(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setIsSigningIn(true);
-    setStatus("");
-    const { data, error } = await supabase.auth.signInWithPassword({
-      email: email.trim(),
-      password,
-    });
-    if (error) {
-      setStatus(fr.cashier.invalidCredentials, "danger");
-    } else if (data.session?.access_token) {
-      setSessionToken(data.session.access_token);
-      setPassword("");
-    }
-    setIsSigningIn(false);
-  }
-
   async function handleSearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
     setStatus("");
-    await searchCards(searchText);
+    if (results.length > 0 && !isSearching) {
+      selectCard(results[0]);
+      return;
+    }
+    await searchCards(searchText, true);
   }
 
   const selectCard = useCallback(
     (card: LoyaltyCard) => {
+      // Display cached card instantly (0 ms)
       setSelectedCard(card);
       setShowDuplicateWarning(false);
       setConfirmDeleteOpen(false);
+      setCopiedCardLink(false);
       setStatus("");
     },
     [setStatus],
@@ -340,6 +382,7 @@ export function CashierDashboard() {
         clearTimeout(searchTimerRef.current);
         searchTimerRef.current = null;
       }
+      searchAbortRef.current?.abort();
       searchSeqRef.current += 1;
 
       scanInFlightRef.current = true;
@@ -374,8 +417,9 @@ export function CashierDashboard() {
     [setStatus],
   );
 
+  // Keyboard shortcuts: "/" focuses search, HID barcode/QR scanner captures rapid bursts
   useEffect(() => {
-    if (!sessionToken) return;
+    if (!sessionToken || mustChangePassword) return;
 
     const resetHidBuffer = () => {
       hidBufferRef.current = "";
@@ -387,17 +431,20 @@ export function CashierDashboard() {
       if (event.ctrlKey || event.metaKey || event.altKey) return;
 
       const target = event.target as HTMLElement | null;
-      if (target) {
-        const tag = target.tagName;
-        if (
-          tag === "INPUT" ||
-          tag === "TEXTAREA" ||
-          tag === "SELECT" ||
-          target.isContentEditable
-        ) {
-          return;
-        }
+      const inEditable =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+
+      if (event.key === "/" && !inEditable) {
+        event.preventDefault();
+        searchInputRef.current?.focus();
+        return;
       }
+
+      if (inEditable) return;
 
       const now = Date.now();
       if (event.key === "Enter") {
@@ -442,7 +489,20 @@ export function CashierDashboard() {
       hidBufferRef.current = "";
       hidLastKeyTimeRef.current = 0;
     };
-  }, [handleScan, sessionToken]);
+  }, [handleScan, mustChangePassword, sessionToken]);
+
+  async function handleCopyCardLink(token: string) {
+    const base = getPublicBaseUrl();
+    const url = base ? `${base}/card/${token}` : `/card/${token}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedCardLink(true);
+      setStatus(fr.cardActions.linkCopied, "success");
+      setTimeout(() => setCopiedCardLink(false), 2000);
+    } catch {
+      setStatus(fr.errors.generic, "warning");
+    }
+  }
 
   async function handleAction(action: CashierAction) {
     if (!selectedCard || !sessionToken || isActionPending) return;
@@ -561,7 +621,7 @@ export function CashierDashboard() {
       if (action === "delete") {
         setResults((current) => current.filter((card) => card.id !== previousCard.id));
         setSelectedCard((current) => (current?.id === previousCard.id ? null : current));
-        setStatus(fr.admin.customerDeleted, "success");
+        setStatus(fr.cardActions.cardDeleted, "success");
       } else if (!result.card) {
         setSelectedCard((current) => (current?.id === previousCard.id ? previousCard : current));
         setResults((current) => replaceCardInList(current, previousCard));
@@ -589,14 +649,13 @@ export function CashierDashboard() {
 
   async function handleSignOut() {
     resetDashboardState();
-    setPassword("");
     const { error } = await supabase.auth.signOut();
     if (error) setStatus(fr.cashier.authError, "danger");
   }
 
   if (isLoading) {
     return (
-      <AppShell area="cashier" subtitle={fr.brand.legalName} title={fr.cashier.title}>
+      <AppShell area="cashier" role="cashier" subtitle={fr.brand.legalName} title={fr.cashier.title}>
         <div className="space-y-4">
           <SkeletonCard lines={2} />
           <SkeletonCard lines={3} />
@@ -607,11 +666,23 @@ export function CashierDashboard() {
 
   if (!sessionToken) {
     return (
-      <AppShell area="cashier" subtitle={fr.brand.legalName} title={fr.cashier.title}>
+      <AppShell area="cashier" role="cashier" subtitle={fr.brand.legalName} title={fr.cashier.title}>
         <StaffAuthCard
           nextPath="/pro"
           onSignedIn={(token) => setSessionToken(token)}
           subtitle={fr.cashier.subtitle}
+        />
+      </AppShell>
+    );
+  }
+
+  if (mustChangePassword) {
+    return (
+      <AppShell area="cashier" role="cashier" subtitle={fr.brand.legalName} title={fr.cashier.title}>
+        <ForcePasswordChange
+          onCompleted={() => setMustChangePassword(false)}
+          onSignOut={() => void handleSignOut()}
+          sessionToken={sessionToken}
         />
       </AppShell>
     );
@@ -627,12 +698,14 @@ export function CashierDashboard() {
     : `${currentStamps} ${fr.cashier.stamps}`;
   const isRewardReady = (selectedCard?.rewards_available ?? 0) > 0;
   const activeVisit = formatLastVisit(selectedCard?.last_visit_at ?? null);
+  const merchantPrimary = activeMerchant?.primary_color || undefined;
 
   return (
     <AppShell
       area="cashier"
       disableSignOut={isActionPending}
       onSignOut={handleSignOut}
+      role={staffRole}
       subtitle={fr.cashier.subtitle}
       title={fr.cashier.title}
     >
@@ -650,11 +723,11 @@ export function CashierDashboard() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex min-w-0 items-center gap-3">
               <span
-                className={`flex size-10 shrink-0 items-center justify-center rounded-2xl transition ${
-                  hidActive
-                    ? "bg-emerald-500/20 text-emerald-600 dark:text-emerald-300"
-                    : "bg-blue-500/12 text-blue-700 dark:text-blue-300"
-                }`}
+                className="flex size-10 shrink-0 items-center justify-center rounded-2xl transition"
+                style={{
+                  background: hidActive ? "var(--success-bg)" : "var(--surface-muted)",
+                  color: hidActive ? "var(--success)" : "var(--text)",
+                }}
               >
                 <ScanBarcode aria-hidden="true" size={20} />
               </span>
@@ -663,10 +736,10 @@ export function CashierDashboard() {
                   <h2 className="text-base font-semibold text-[var(--text)]">
                     {fr.cashier.scannerTitle}
                   </h2>
-                  <StatusPill tone={hidActive ? "success" : "info"}>
+                  <StatusPill tone={hidActive ? "success" : "neutral"}>
                     <span
                       className={`mr-1.5 inline-block size-2 rounded-full ${
-                        hidActive ? "animate-ping bg-emerald-500" : "bg-blue-500"
+                        hidActive ? "animate-ping bg-emerald-500" : "bg-neutral-400"
                       }`}
                     />
                     {hidActive ? "Scan HID…" : "USB / BT"}
@@ -697,15 +770,20 @@ export function CashierDashboard() {
             </button>
           </div>
           {scannerOpen ? (
-            <div className="overflow-hidden rounded-2xl border border-[var(--border)] bg-black/5 p-2 dark:bg-black/30">
+            <div className="overflow-hidden rounded-2xl border border-[var(--border)] bg-black/10 p-2">
               <QrScannerLoader onError={handleScannerError} onScan={handleScan} />
             </div>
           ) : null}
         </section>
 
-        {/* Search Section */}
+        {/* Fast Search Section */}
         <section className="card-surface space-y-4">
-          <h2 className="text-base font-semibold text-[var(--text)]">{fr.cashier.searchTitle}</h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-base font-semibold text-[var(--text)]">{fr.cashier.searchTitle}</h2>
+            <span className="hidden text-xs text-[var(--text-muted)] sm:inline">
+              {fr.cardActions.shortcutHint}
+            </span>
+          </div>
           <form className="flex flex-col gap-2.5 sm:flex-row" onSubmit={handleSearch}>
             <div className="relative flex-1">
               <Search
@@ -714,6 +792,7 @@ export function CashierDashboard() {
                 size={16}
               />
               <input
+                ref={searchInputRef}
                 className="field-input w-full pl-10"
                 onChange={(event) => handleSearchChange(event.target.value)}
                 placeholder={fr.cashier.searchPlaceholder}
@@ -738,8 +817,8 @@ export function CashierDashboard() {
                     <button
                       className={`flex w-full items-center justify-between gap-3 rounded-2xl border p-3.5 text-left transition ${
                         isSelected
-                          ? "border-blue-500 bg-blue-500/8 ring-2 ring-blue-500/20"
-                          : "border-[var(--border)] bg-[var(--surface-elevated)] hover:border-blue-400/60"
+                          ? "border-[var(--walty-accent)] bg-[var(--surface-muted)] ring-2 ring-[var(--walty-accent-soft)]"
+                          : "border-[var(--border)] bg-[var(--surface-elevated)] hover:bg-[var(--surface-muted)]"
                       }`}
                       disabled={isActionPending}
                       onClick={() => selectCard(card)}
@@ -771,7 +850,7 @@ export function CashierDashboard() {
                           )}
                         </div>
                       </div>
-                      <span className="tabular-nums shrink-0 rounded-xl bg-[var(--surface-muted)] px-2.5 py-1.5 text-xs font-bold text-blue-700 dark:text-blue-300">
+                      <span className="tabular-nums shrink-0 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-bold text-[var(--text)]">
                         {card.stamps_count}/{target}
                       </span>
                     </button>
@@ -820,7 +899,7 @@ export function CashierDashboard() {
               </div>
 
               <div className="flex flex-col items-end gap-2">
-                <span className="tabular-nums text-lg font-bold text-blue-700 dark:text-blue-300">
+                <span className="tabular-nums text-lg font-bold text-[var(--text)]">
                   {stampsLabel}
                 </span>
                 {isRewardReady ? (
@@ -832,15 +911,18 @@ export function CashierDashboard() {
                     )}
                   </StatusPill>
                 ) : null}
-                {isActionPending ? (
-                  <span
-                    aria-live="polite"
-                    className="inline-flex items-center gap-2 rounded-full bg-[var(--surface-muted)] px-3 py-1 text-xs font-medium text-[var(--text)]"
-                  >
-                    <span className="size-3.5 animate-spin rounded-full border-2 border-slate-300 border-t-blue-600" />
-                    {pendingAction === "delete" ? fr.cashier.deleting : fr.cashier.processing}
-                  </span>
-                ) : null}
+                <button
+                  className="button-secondary min-h-9 px-3 py-1.5 text-xs"
+                  onClick={() => void handleCopyCardLink(selectedCard.token)}
+                  type="button"
+                >
+                  {copiedCardLink ? (
+                    <Check aria-hidden="true" size={14} />
+                  ) : (
+                    <Copy aria-hidden="true" size={14} />
+                  )}
+                  {copiedCardLink ? fr.cardActions.linkCopied : fr.cardActions.copyCardLink}
+                </button>
               </div>
             </div>
 
@@ -848,10 +930,10 @@ export function CashierDashboard() {
             <div className="space-y-2 rounded-2xl bg-[var(--surface-muted)] p-4">
               <div className="h-2.5 w-full overflow-hidden rounded-full bg-[var(--border)]">
                 <div
-                  className="h-full rounded-full bg-blue-600 transition-all duration-300"
+                  className="h-full rounded-full transition-all duration-300"
                   style={{
                     width: `${progressPercent}%`,
-                    backgroundColor: activeMerchant?.primary_color || undefined,
+                    backgroundColor: merchantPrimary ?? "var(--walty-accent)",
                   }}
                 />
               </div>
@@ -864,12 +946,12 @@ export function CashierDashboard() {
                       aria-hidden="true"
                       className={`size-3 rounded-full transition-transform duration-200 ${
                         filled
-                          ? "scale-105 bg-blue-600 dark:bg-blue-400"
+                          ? "scale-105"
                           : "border border-[var(--border)] bg-[var(--surface)]"
                       }`}
                       style={
-                        filled && activeMerchant?.primary_color
-                          ? { backgroundColor: activeMerchant.primary_color }
+                        filled
+                          ? { backgroundColor: merchantPrimary ?? "var(--walty-accent)" }
                           : undefined
                       }
                     />
@@ -897,12 +979,15 @@ export function CashierDashboard() {
               />
             ) : null}
 
-            {/* Primary desktop & inline actions */}
+            {/* Primary desktop actions */}
             <div className="hidden flex-wrap gap-3 md:flex">
               <button
                 className="button-primary min-h-12 flex-1"
                 disabled={isActionPending}
                 onClick={() => void handleAction("stamp_add")}
+                style={
+                  merchantPrimary ? { backgroundColor: merchantPrimary, color: "#ffffff" } : undefined
+                }
                 type="button"
               >
                 <Plus aria-hidden="true" size={18} />
@@ -926,29 +1011,33 @@ export function CashierDashboard() {
                 <Gift aria-hidden="true" size={16} />
                 {fr.cashier.reward}
               </button>
-              <button
-                className="button-danger min-h-12"
-                disabled={isActionPending}
-                onClick={() => void handleAction("delete")}
-                type="button"
-              >
-                <Trash2 aria-hidden="true" size={16} />
-                {fr.cashier.delete}
-              </button>
+              {staffRole === "owner" || staffRole === "admin" ? (
+                <button
+                  className="button-danger min-h-12"
+                  disabled={isActionPending}
+                  onClick={() => void handleAction("delete")}
+                  type="button"
+                >
+                  <Trash2 aria-hidden="true" size={16} />
+                  {fr.cashier.delete}
+                </button>
+              ) : null}
             </div>
 
-            {/* Secondary delete control on mobile (kept away from thumb primary buttons) */}
-            <div className="flex justify-end md:hidden">
-              <button
-                className="button-danger min-h-10 px-3 text-xs"
-                disabled={isActionPending}
-                onClick={() => void handleAction("delete")}
-                type="button"
-              >
-                <Trash2 aria-hidden="true" size={14} />
-                {fr.cashier.delete}
-              </button>
-            </div>
+            {/* Secondary delete control on mobile (owner/admin only) */}
+            {staffRole === "owner" || staffRole === "admin" ? (
+              <div className="flex justify-end md:hidden">
+                <button
+                  className="button-danger min-h-10 px-3 text-xs"
+                  disabled={isActionPending}
+                  onClick={() => void handleAction("delete")}
+                  type="button"
+                >
+                  <Trash2 aria-hidden="true" size={14} />
+                  {fr.cashier.delete}
+                </button>
+              </div>
+            ) : null}
           </section>
         ) : (
           <EmptyState title={fr.cashier.selectCard} />
@@ -956,7 +1045,13 @@ export function CashierDashboard() {
 
         {/* Thumb-friendly sticky mobile action bar */}
         {selectedCard ? (
-          <div className="no-print fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-20 border-t border-[var(--border)] bg-[var(--surface)]/95 px-4 py-2.5 backdrop-blur-md md:hidden">
+          <div
+            className={`no-print fixed inset-x-0 z-20 border-t border-[var(--border)] bg-[var(--surface)]/95 px-4 py-2.5 backdrop-blur-md md:hidden ${
+              staffRole === "cashier"
+                ? "bottom-[env(safe-area-inset-bottom)]"
+                : "bottom-[calc(4rem+env(safe-area-inset-bottom))]"
+            }`}
+          >
             <div className="mx-auto flex max-w-md items-center gap-2">
               <button
                 aria-label={fr.cashier.undo}
@@ -971,6 +1066,9 @@ export function CashierDashboard() {
                 className="button-primary min-h-12 flex-1 text-base"
                 disabled={isActionPending}
                 onClick={() => void handleAction("stamp_add")}
+                style={
+                  merchantPrimary ? { backgroundColor: merchantPrimary, color: "#ffffff" } : undefined
+                }
                 type="button"
               >
                 <Plus aria-hidden="true" size={18} />
