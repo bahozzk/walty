@@ -995,7 +995,7 @@ export function AdminDashboard() {
           <>
             <nav
               aria-label={fr.admin.title}
-              className="card-surface flex gap-1.5 overflow-x-auto p-3"
+              className="card-surface tab-strip p-3"
             >
               {tabs.map(({ id, label, icon: Icon }) => {
                 const active = activeTab === id;
@@ -1646,7 +1646,7 @@ export function AdminDashboard() {
           className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-xs"
           role="dialog"
         >
-          <div className="flex h-full w-full max-w-2xl flex-col border-l border-[var(--border)] bg-[var(--surface)] shadow-2xl">
+          <div className="animate-drawer-in flex h-full w-full max-w-2xl flex-col border-l border-[var(--border)] bg-[var(--surface)] shadow-2xl">
             <div className="flex items-center justify-between gap-3 border-b border-[var(--border)] px-5 py-4">
               <div className="min-w-0">
                 <h2 className="truncate text-base font-semibold text-[var(--text)]">
@@ -1659,7 +1659,10 @@ export function AdminDashboard() {
               <button
                 aria-label={fr.common.close}
                 className="button-secondary min-h-9 px-2.5 py-1 text-xs"
-                onClick={() => setEditingMerchant(null)}
+                onClick={() => {
+                  setEditingMerchant(null);
+                  setDeleteSlugConfirm("");
+                }}
                 type="button"
               >
                 <X aria-hidden="true" size={16} />
@@ -1668,7 +1671,7 @@ export function AdminDashboard() {
             </div>
 
             <form
-              className="flex-1 space-y-6 overflow-y-auto p-5"
+              className="flex-1 space-y-6 overflow-y-auto overscroll-contain p-5"
               id="admin-merchant-editor-form"
               onSubmit={handleSaveMerchantEditor}
             >
@@ -2073,7 +2076,7 @@ export function AdminDashboard() {
           className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-xs"
           role="dialog"
         >
-          <div className="flex h-full w-full max-w-lg flex-col border-l border-[var(--border)] bg-[var(--surface)] shadow-2xl">
+          <div className="animate-drawer-in flex h-full w-full max-w-lg flex-col border-l border-[var(--border)] bg-[var(--surface)] shadow-2xl">
             <div className="flex items-center justify-between gap-3 border-b border-[var(--border)] px-5 py-4">
               <div className="min-w-0">
                 <h2 className="truncate text-base font-semibold text-[var(--text)]">
@@ -2098,7 +2101,7 @@ export function AdminDashboard() {
               </button>
             </div>
 
-            <div className="flex-1 space-y-5 overflow-y-auto p-5">
+            <div className="flex-1 space-y-5 overflow-y-auto overscroll-contain p-5">
               <p className="text-sm text-[var(--text-muted)]">
                 {fr.admin.customerPasskeysCount} :{" "}
                 <strong className="tabular-nums text-[var(--text)]">
